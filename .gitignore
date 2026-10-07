@@ -1,0 +1,11 @@
+# Physical-device evidence can contain serial numbers and is large.
+/captures/
+*.pcapng
+*.pcap
+*.pdf
+
+# Local build output and Python/tool caches.
+/build/
+/dist/
+__pycache__/
+*.py[cod]

@@ -1,0 +1,111 @@
+#include "sv600/scan_plan.h"
+
+#include <string.h>
+
+static bool
+add_step(struct sv600_scan_plan *plan, const char *name,
+         const uint8_t *cdb, size_t cdb_size,
+         const uint8_t *payload, size_t payload_size)
+{
+  struct sv600_scan_plan_step *step;
+
+  if (plan->step_count >= SV600_SCAN_PLAN_MAX_STEPS
+      || cdb_size > SV600_SCAN_PLAN_MAX_CDB_SIZE
+      || payload_size > SV600_SCAN_PLAN_MAX_PAYLOAD_SIZE)
+    return false;
+  step = &plan->steps[plan->step_count++];
+  step->name = name;
+  memcpy(step->cdb, cdb, cdb_size);
+  step->cdb_size = cdb_size;
+  if (payload_size)
+    memcpy(step->payload, payload, payload_size);
+  step->payload_size = payload_size;
+  return true;
+}
+
+static void
+build_lut(uint8_t lut[266])
+{
+  size_t index;
+
+  memset(lut, 0, 266);
+  lut[2] = 0x10;
+  lut[4] = 0x01;
+  lut[6] = 0x01;
+  for (index = 0; index < 256; index++)
+    lut[10 + index] = (uint8_t)index;
+}
+
+bool
+sv600_build_a3_300_scan_plan(struct sv600_scan_plan *plan)
+{
+  static const uint8_t mode_select_cdb[] = {0x15, 0x10, 0, 0, 0x0c, 0};
+  static const uint8_t send_diagnostic_cdb_17[] = {0x1d, 0, 0, 0, 0x11, 0};
+  static const uint8_t send_diagnostic_cdb_19[] = {0x1d, 0, 0, 0, 0x13, 0};
+  static const uint8_t write_lut_cdb[] = {0x2a, 0, 0x83, 0, 0, 0, 0, 0x01, 0x0a, 0};
+  static const uint8_t set_window_cdb[] = {0x24, 0, 0, 0, 0, 0, 0, 0, 0x48, 0};
+  static const uint8_t start_scan_cdb[] = {0x1b, 0, 0, 0, 0x01, 0};
+  static const uint8_t mode_2c06[] = {0, 0, 0, 0, 0x2c, 0x06, 0, 0, 0, 0, 0, 0};
+  static const uint8_t mode_3406[] = {0, 0, 0, 0, 0x34, 0x06, 0, 0, 0, 0, 0, 0};
+  static const uint8_t mode_3c06[] = {0, 0, 0, 0, 0x3c, 0x06, 0, 0, 0, 0xc0, 0, 0};
+  static const uint8_t set_scan_0[17] = {
+    'S', 'E', 'T', ' ', 'S', 'C', 'A', 'N', ' ', ' ', ' ', ' ', ' ', ' ', ' ', ' ', 0
+  };
+  static const uint8_t set_scan_mode[19] = {
+    'S', 'E', 'T', ' ', 'S', 'C', 'A', 'N', ' ', 'M', 'O', 'D', 'E', ' ', ' ', ' ',
+    0x20, 0, 0
+  };
+  static const uint8_t set_scan_1[17] = {
+    'S', 'E', 'T', ' ', 'S', 'C', 'A', 'N', ' ', ' ', ' ', ' ', ' ', ' ', ' ', ' ', 1
+  };
+  static const uint8_t ir_on[17] = {
+    'C', 'H', 'A', 'N', 'G', 'E', ' ', 'I', 'R', 'L', 'E', 'D', ' ', ' ', ' ', ' ', 1
+  };
+  static const uint8_t ir_off[17] = {
+    'C', 'H', 'A', 'N', 'G', 'E', ' ', 'I', 'R', 'L', 'E', 'D', ' ', ' ', ' ', ' ', 0
+  };
+  static const uint8_t start_scan_payload[] = {0};
+  static const uint8_t window[72] = {
+    /* 8-byte SET WINDOW parameter header. */
+    0, 0, 0, 0, 0, 0, 0, 0x40,
+    /* 64-byte window descriptor, copied byte-for-byte from USBPcap. */
+    0, 0, 0x01, 0x2c, 0x01, 0x2c, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0x57, 0x10, 0, 0, 0x45, 0x34, 0, 0, 0, 0x05, 0x08, 0, 0, 0x80,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0xc1, 0x80, 0x01, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0xc0, 0, 0, 0x57, 0x10, 0, 0, 0x45, 0x34,
+    0, 0
+  };
+  uint8_t lut[266];
+
+  if (!plan)
+    return false;
+  memset(plan, 0, sizeof(*plan));
+  build_lut(lut);
+  return add_step(plan, "MODE SELECT (2c06)", mode_select_cdb,
+                  sizeof(mode_select_cdb), mode_2c06, sizeof(mode_2c06))
+    && add_step(plan, "SEND DIAGNOSTIC: SET SCAN (0)",
+                send_diagnostic_cdb_17, sizeof(send_diagnostic_cdb_17),
+                set_scan_0, sizeof(set_scan_0))
+    && add_step(plan, "SEND DIAGNOSTIC: SET SCAN MODE",
+                send_diagnostic_cdb_19, sizeof(send_diagnostic_cdb_19),
+                set_scan_mode, sizeof(set_scan_mode))
+    && add_step(plan, "SEND DIAGNOSTIC: SET SCAN (1)",
+                send_diagnostic_cdb_17, sizeof(send_diagnostic_cdb_17),
+                set_scan_1, sizeof(set_scan_1))
+    && add_step(plan, "MODE SELECT (3406)", mode_select_cdb,
+                sizeof(mode_select_cdb), mode_3406, sizeof(mode_3406))
+    && add_step(plan, "SEND DIAGNOSTIC: CHANGE IRLED (on)",
+                send_diagnostic_cdb_17, sizeof(send_diagnostic_cdb_17),
+                ir_on, sizeof(ir_on))
+    && add_step(plan, "SEND DIAGNOSTIC: CHANGE IRLED (off)",
+                send_diagnostic_cdb_17, sizeof(send_diagnostic_cdb_17),
+                ir_off, sizeof(ir_off))
+    && add_step(plan, "WRITE (10): neutral LUT", write_lut_cdb,
+                sizeof(write_lut_cdb), lut, sizeof(lut))
+    && add_step(plan, "MODE SELECT (3c06)", mode_select_cdb,
+                sizeof(mode_select_cdb), mode_3c06, sizeof(mode_3c06))
+    && add_step(plan, "SET WINDOW: A3/Auto 300 dpi", set_window_cdb,
+                sizeof(set_window_cdb), window, sizeof(window))
+    && add_step(plan, "START SCAN", start_scan_cdb, sizeof(start_scan_cdb),
+                start_scan_payload, sizeof(start_scan_payload));
+}
