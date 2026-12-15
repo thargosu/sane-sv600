@@ -60,4 +60,10 @@ if(BUILD_TESTING)
   target_link_libraries(test_sv600_usb PRIVATE sv600_usb)
   target_compile_options(test_sv600_usb PRIVATE -Wall -Wextra -Wpedantic -Werror)
   add_test(NAME sv600_usb COMMAND test_sv600_usb)
+
+  find_package(Python3 COMPONENTS Interpreter)
+  if(Python3_Interpreter_FOUND)
+    add_test(NAME sv600_geometry
+      COMMAND Python3::Interpreter ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_sv600_geometry.py)
+  endif()
 endif()

@@ -96,6 +96,14 @@ correlation confidence, plus a grid of local residual measurements. It does
 not alter either image or create corrected pixels; local optical fitting is
 intentionally a later, separately validated step.
 
+`tools/sv600-geometry.py` is that step. `fit` derives a geometric model from a
+paired Linux PPM and Windows reference image of the same unmoved objects. It
+undoes ScanSnap's automatic rotation and refuses to overwrite its JSON output.
+`apply` writes a new geometrically corrected PPM from a baseline PPM and a
+model. It does no colour, illumination, or channel-registration correction.
+The model and its measured limits are described in
+[`docs/calibration.md`](docs/calibration.md).
+
 `tools/sv600-trace-timeline.py CAPTURE.pcapng` decodes a USBPcap capture
 offline. It invokes `tshark` and prints only command/control metadata, transfer
 lengths, and status codes; it intentionally never prints bulk-IN contents,

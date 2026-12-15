@@ -39,3 +39,71 @@ This report is an initial global registration, not a correction. The Windows
 output has already been cropped, remapped, and JPEG-compressed, so it can
 teach this project how to approximate that output but cannot establish
 physical accuracy beyond it.
+
+## Geometric model (first fit, 2026-12-15)
+
+The SV600 head sits on the scanner foot and rotates to sweep its scan line
+across the bed, looking further from the foot as the scan progresses. Each
+device row is one straight line on the bed seen from a different distance.
+Paired scans of unmoved books show:
+
+- Device rows are already evenly spaced on the bed. A rotating-angle (`tan`)
+  row model fits worse than a linear one.
+- Each row is a *uniform* horizontal scale and offset. Adding in-row
+  (lens-like) terms does not reduce residuals.
+- The per-row horizontal scale grows smoothly from about ×1.045 near the
+  foot (row 300) to ×1.41 at row 3900.
+
+`tools/sv600-geometry.py fit` measures dense texture matches against a
+Windows reference and fits `X = A(v) + S(v)·u`, `Y = B(v) + small u terms`, with
+A and S cubic in the row and B quadratic. On four comic albums covering
+rows 278–3878 it reached 0.16 px (X) / 0.21 px (Y) RMS with 221 of 225
+matches as inliers. Fitting only a linear per-row scale leaves 12 px of error.
+`tools/sv600-geometry.py apply` then writes a corrected PPM in the
+reference's frame. Shapes land at the same pixel positions as the Windows
+output.
+
+Limits: ScanSnap's crop shifts by tens of pixels between sessions, apparently
+from its IR height measurement. A model therefore carries one session's offset,
+and object height is not yet modelled. The bottom ~550 device rows were not
+covered by texture and are extrapolated. The Windows output is a reference,
+not physical ground truth; a ruler or the printed A3 target is still needed
+for millimetre accuracy.
+
+## Colour-channel misregistration (not yet corrected)
+
+The three colour components are separate sensor lines. In the baseline PPM,
+component 0 lies below component 1 and component 2 lies above it by the same
+amount. The offset grows smoothly from about 0.5 px at row 300 to about
+14 px at row 4050, plus a roughly constant 0.7 px horizontal offset. This
+causes visible colour fringes on horizontal edges far from the foot. It can be
+measured from a single Linux scan without a Windows reference.
+
+## Ruler scale anchor (2026-12-15)
+
+Four Linux-only scans of a 40 cm aluminium ruler (vertical along the centre;
+horizontal near the foot, mid-bed, and at the far edge) were corrected with the
+Windows-fitted model. The 1 mm tick phase was then tracked over 355–418 mm per
+scan:
+
+| Ruler | Scale error, Windows-fitted model |
+| --- | --- |
+| Horizontal, near foot (output row ~110) | +0.66 % |
+| Horizontal, mid-bed (row ~1967) | +1.08 % |
+| Horizontal, far edge (row ~3950, extrapolated rows) | +1.32 % |
+| Vertical, centre | +1.2–1.4 % near foot, falling to ~0.5 % far |
+
+Within each horizontal scan the scale is uniform: the residual after one
+scale factor is the same ±0.2 mm pattern in all three positions, which is the
+ruler's own. This confirms the "one uniform scale per row" model in physical
+units. Only the absolute size inherited from the Windows reference is off.
+
+The error grows with distance in X, so it is not just the ruler's raised face.
+A raised face would shrink the error with distance. Anchoring the per-row X
+scale (quadratic through the three points) and the Y position (cubic through
+the vertical ruler's accumulated error) gives a second model. On the same four
+rulers it measures +0.002 %, +0.012 %, +0.020 % and +0.002 %, with the vertical
+accumulated error within about ±0.2 mm over 355 mm. This is an in-sample
+consistency check, not an independent validation. The ruler's graduated face
+also sits a few millimetres above the bed, so a flat reference is still needed
+to remove that height offset.
