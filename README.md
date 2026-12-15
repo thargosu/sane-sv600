@@ -146,3 +146,13 @@ The specific static-review findings and reuse boundary are in
 An open measurement path for future optical correction is documented in
 [`docs/calibration.md`](docs/calibration.md). It does not use the vendored
 package or proprietary runtime files.
+
+## License
+
+GNU General Public License, version 3 or (at your option) any later version,
+with an additional permission under GPLv3 section 7 modelled on the SANE
+exception, so any SANE front end can load a future backend built from this
+code. See [`LICENSE`](LICENSE) and [`COPYING`](COPYING).
+
+ScanSnap is a trademark of PFU Limited. This project is not affiliated with,
+endorsed by, or supported by PFU Limited or Fujitsu.
