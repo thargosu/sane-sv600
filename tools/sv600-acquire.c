@@ -46,6 +46,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
 #include <unistd.h>
 
 #define SV600_BULK_OUT_ENDPOINT 0x02u
@@ -370,11 +371,20 @@ read_terminal_sense(libusb_device_handle *handle)
   return status;
 }
 
+/* Partial scan data is kept for diagnosis; an untouched output is not. */
+static void
+remove_if_empty(const char *path)
+{
+  struct stat info;
+
+  if (stat(path, &info) == 0 && S_ISREG(info.st_mode) && info.st_size == 0)
+    (void)unlink(path);
+}
+
 static int
-acquire(libusb_device_handle *handle, const char *output_path)
+acquire(libusb_device_handle *handle, int output_fd, const char *output_path)
 {
   struct sv600_scan_plan plan;
-  int output_fd = -1;
   size_t total_bytes = 0;
   unsigned int read_index;
   int terminal_seen = 0;
@@ -385,12 +395,6 @@ acquire(libusb_device_handle *handle, const char *output_path)
   status = wait_for_start(handle);
   if (status != LIBUSB_SUCCESS)
     return status;
-  output_fd = open(output_path, O_WRONLY | O_CREAT | O_EXCL, 0600);
-  if (output_fd < 0) {
-    fprintf(stderr, "Cannot create new output %s: %s\n", output_path,
-            strerror(errno));
-    return LIBUSB_ERROR_OTHER;
-  }
   if (!sv600_build_a3_300_scan_plan(&plan))
     status = LIBUSB_ERROR_OTHER;
   for (read_index = 0; status == LIBUSB_SUCCESS && read_index < plan.step_count;
@@ -474,8 +478,9 @@ acquire(libusb_device_handle *handle, const char *output_path)
     printf("Saved %zu raw bytes to %s; scanner metadata: %ux%u pixels.\n",
            total_bytes, output_path, width, height);
   else
-    fprintf(stderr, "Acquisition stopped after %zu raw bytes; output retained at %s.\n",
-            total_bytes, output_path);
+    fprintf(stderr, "Acquisition stopped after %zu raw bytes%s%s.\n", total_bytes,
+            total_bytes ? "; output retained at " : "; empty output removed",
+            total_bytes ? output_path : "");
   return status;
 }
 
@@ -483,6 +488,7 @@ int
 main(int argc, char **argv)
 {
   const char *output_path = NULL;
+  int output_fd = -1;
   libusb_context *context = NULL;
   libusb_device *scanner = NULL;
   libusb_device_handle *handle = NULL;
@@ -499,9 +505,20 @@ main(int argc, char **argv)
     return 2;
   }
   output_path = argv[3];
-  status = libusb_init(&context);
-  if (status != LIBUSB_SUCCESS)
+  /* Create the output before touching USB, so an unusable path is reported
+   * before the user presses START. */
+  output_fd = open(output_path, O_WRONLY | O_CREAT | O_EXCL, 0600);
+  if (output_fd < 0) {
+    fprintf(stderr, "Cannot create new output %s: %s\n", output_path,
+            strerror(errno));
     return 1;
+  }
+  status = libusb_init(&context);
+  if (status != LIBUSB_SUCCESS) {
+    close(output_fd);
+    remove_if_empty(output_path);
+    return 1;
+  }
   scanner = find_scanner(context);
   if (!scanner) {
     fputs("ScanSnap SV600 scan engine (04c5:128e) not found\n", stderr);
@@ -514,7 +531,9 @@ main(int argc, char **argv)
     claimed = status == LIBUSB_SUCCESS;
   }
   if (status == LIBUSB_SUCCESS)
-    status = acquire(handle, output_path);
+    status = acquire(handle, output_fd, output_path);
+  else
+    close(output_fd);
 
 out:
   if (claimed)
@@ -526,6 +545,7 @@ out:
   if (context)
     libusb_exit(context);
   if (status != LIBUSB_SUCCESS) {
+    remove_if_empty(output_path);
     fprintf(stderr, "sv600-acquire failed: %s\n", libusb_error_name(status));
     return 1;
   }
