@@ -89,6 +89,13 @@ The first exported 5572×4429 PPM has been visually validated as plausible in
 device component order; this is the baseline output path, not a claim of
 factory-equivalent geometric or colour correction.
 
+`tools/sv600-pair-register.py` is an offline first-stage calibration helper.
+Given a Linux baseline PPM and an embedded image extracted from a paired
+Windows PDF, it writes only a JSON global scale/translation estimate and phase
+correlation confidence, plus a grid of local residual measurements. It does
+not alter either image or create corrected pixels; local optical fitting is
+intentionally a later, separately validated step.
+
 `tools/sv600-trace-timeline.py CAPTURE.pcapng` decodes a USBPcap capture
 offline. It invokes `tshark` and prints only command/control metadata, transfer
 lengths, and status codes; it intentionally never prints bulk-IN contents,
@@ -125,3 +132,9 @@ live probes must be run on the host after reviewing that document.
 `vendor/scansnap-sv600` is a pinned submodule at a specific upstream commit.
 It is research input only. Do not install its Debian package from this
 workspace: that package diverts the system-wide Fujitsu SANE backend.
+The specific static-review findings and reuse boundary are in
+[`docs/vendor-audit.md`](docs/vendor-audit.md).
+
+An open measurement path for future optical correction is documented in
+[`docs/calibration.md`](docs/calibration.md). It does not use the vendored
+package or proprietary runtime files.
