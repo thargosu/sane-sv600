@@ -18,7 +18,7 @@ tables from vendor binaries.
 The target provides 20 cross fiducials, a centre cross, an outer border, and a
 100 mm reference. The next tool will detect those known points and report only
 their measured positions and residuals. It will not send scanner commands or
-need the vendored reference package.
+need any third-party or vendor package.
 
 ## Paired Windows reference scans
 

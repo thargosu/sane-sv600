@@ -1,4 +1,4 @@
-# SV600 transport-recovery roadmap
+# SV600 protocol notes and roadmap
 
 ## Evidence established locally
 
@@ -30,11 +30,11 @@ engine. This is a decoding record, **not** a replay recipe:
 4. `START SCAN` (`0x1b`) is followed by vendor readiness polls (`0xf1`) and
    `READ (10)` (`0x28`) image transfers.
 
-The setup commands are state-changing. Do not issue them from a Linux probe.
-The next code milestone is an *offline* trace decoder that produces a compact,
-sanitized transaction timeline (command, direction, transfer length, timing and
-status), excluding image pixels. Only after that decoder agrees across captures
-should a controlled, opt-in scan implementation be designed.
+The setup commands are state-changing, so they were first decoded offline.
+`tools/sv600-trace-timeline.py` produces a sanitized transaction timeline
+(command, direction, transfer length, timing and status) without image pixels.
+The controlled, opt-in scan in `sv600-acquire` was written only after that
+decoder agreed across captures.
 
 ### Decoded scan contract (two capture corpus)
 
@@ -56,15 +56,14 @@ captures:
 - A final 24-byte `READ` of standard pixel-size metadata reports
   `5572 × 4429` for both image and paper dimensions.
 
-The raw image stream is still deliberately not decoded or exported. Its colour
-ordering and optical correction are a separate offline research task.
+Colour ordering and optical correction were handled as separate offline
+work; see the Linux acquisition section below and
+[`calibration.md`](calibration.md).
 
 The current six sessions carry between 79% and 90% of the byte count of a
 `5572 × 4429 × 3` RGB8 frame and vary between sessions. They are therefore
-useful for transport recovery, but not a complete raw-frame oracle. A later
-blank-background capture must deliberately allow a scan to reach its normal
-full-frame completion before it can validate pixel ordering or optical
-correction.
+useful for transport recovery, but not a complete raw-frame oracle. Full
+frames came later from the controlled Linux acquisition.
 
 Two later controlled captures (bright shirt and dark table) confirm that the
 USBPcap payload size equals the USB-reported data size: the varying length is
@@ -75,7 +74,7 @@ complete reconstruction of its colour ordering or optical correction.
 
 ## First controlled Linux acquisition
 
-The explicit host-side acquisition tool has now completed one full scan using
+The explicit host-side acquisition tool completes a full scan using
 the observed A3/Auto, 300-dpi sequence. It saw six readiness responses of
 `0x08`, then `0x00`; read 153 full 484,764-byte blocks; saw the expected
 terminal `0x02`; successfully issued the standard `REQUEST SENSE`; and read
@@ -83,20 +82,21 @@ pixel metadata of 5572×4429.
 
 The saved stream was 74,168,892 bytes, exactly 153 full blocks or 4437 RGB8
 row strides at 5572 pixels. This is eight rows larger than the 4429 rows in
-device metadata. The stream is retained byte-for-byte and must not be cropped
-or decoded as an ordinary image until the location and meaning of the extra
-rows are established. A previous malformed readiness CDB was diagnosed safely
+device metadata, consistent with padding in a fixed 29-row final block. Raw
+files are kept byte-for-byte; the exporter drops the eight rows only when told
+to explicitly. A previous malformed readiness CDB was diagnosed safely
 via `REQUEST SENSE` (`key 0x05`, `ASC/ASCQ 0x24/0x00`); the checked-in CDB is
 now regression-tested against the Windows trace.
 
 The corresponding offline PPM, formed by retaining the first 4429 rows in
 device component order and omitting the eight trailing rows, was visually
-checked on the host and is plausible. This validates a baseline open image
-path: 8-bit, three-component dot-interleaved data with tail padding. It does
-not yet validate factory colour calibration, optical remapping, deskew, crop,
-or document detection.
+checked and is plausible. This validates a baseline open image path: 8-bit,
+three-component dot-interleaved data with tail padding. Geometric correction is
+now fitted and validated separately (see [`calibration.md`](calibration.md)).
+Colour calibration, colour-channel registration, illumination correction,
+deskew, crop and document detection remain open.
 
-## Button-event experiment
+## Open: button-event experiment
 
 Record a *passive* USB capture with the official Windows application/driver.
 USBPcap + Wireshark is appropriate. Do not use an experimental Linux backend
@@ -123,10 +123,10 @@ it must not make START/STOP a command until the protocol proves that behavior.
 ## Camera track
 
 The camera is a normal V4L2 device and can be used independently of the scan
-engine. On this host:
+engine. It typically appears as two nodes (numbers vary by system):
 
-- `/dev/video2` is the video stream (YUYV, 640×480, 15 fps).
-- `/dev/video3` is `UVCH` UVC payload-header metadata, not image frames.
+- a video stream node (YUYV, 640×480, 15 fps);
+- a `UVCH` UVC payload-header metadata node, not image frames.
 
 Keep it in a separate process and leave `uvcvideo` bound. A future optional
 camera module may use it for page-turn/motion detection, but it must not be a
@@ -135,7 +135,8 @@ dependency for a basic scan and must never claim the scan-engine interface.
 Read-only capability inspection is safe:
 
 ```sh
-v4l2-ctl --all --device=/dev/video2
+v4l2-ctl --list-devices
+v4l2-ctl --all --device=/dev/videoN
 ```
 
 Live preview/recording is a separate, intentional action because it starts a

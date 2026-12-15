@@ -1,151 +1,170 @@
-# ScanSnap SV600 on Linux
+# sane-sv600
 
-Experimental, open development workspace for a Linux userspace backend for the
-Fujitsu ScanSnap SV600. The initial goal is to document and reproduce the
-scanner transport for the high-resolution USB function without modifying the
-device firmware or installing a system-wide driver.
+Open Linux support for the **Fujitsu/PFU ScanSnap SV600** overhead scanner.
+Everything runs in userspace on top of libusb, with no vendor binaries, no Wine,
+and no firmware or system-driver changes.
 
-## Hardware model
+The project rebuilds the scanner's protocol from passive USB captures, then
+measures the optics with ordinary objects (books, a ruler, a printed target).
+The goal is a SANE backend, so the SV600 works in `scanimage`, Simple Scan,
+gscan2pdf and other SANE front ends.
 
-An SV600 normally enumerates as two USB devices:
+> **Status: experimental.** Scans work from the command line, and geometry
+> correction works. There is no SANE backend yet.
 
-| USB ID | Role | First milestone |
-| --- | --- | --- |
-| `04c5:128e` | Scan engine: scan control and full-resolution RGB transfer | Support |
-| `04c5:13ba` | UVC camera for motion/page-turn features | Observe only |
+## What works today
 
-The camera is not required for an ordinary single-page scan. Linux's standard
-UVC stack should own it when/if camera work becomes necessary; the project must
-not detach or claim it during the scanner-transport work.
+| Area | State |
+| --- | --- |
+| USB transport (scan engine `04c5:128e`) | ✅ INQUIRY, vendor VPD, hardware-status polling |
+| START button detection | ✅ via the `GET_HW_STATUS` poll |
+| Full scan: A3 / Auto, 300 dpi, colour | ✅ fixed observed sequence, 5572 × 4429 px |
+| Raw stream → PPM | ✅ in device component order, uncorrected |
+| Geometric correction | ✅ shape within about 0.2 px of ScanSnap; absolute scale about 1 % large until ruler anchoring ships |
+| Colour-channel registration | ⏳ measured (up to ±14 px at the far edge), not yet corrected |
+| Illumination / flat-field | ⏳ not started |
+| Other resolutions, modes, cropping | ⏳ not started |
+| SANE backend | ⏳ planned |
+| UVC camera (`04c5:13ba`, page turning) | 👀 observed only, left to `uvcvideo` |
 
-## First evidence collection
+## How the SV600 scans
 
-With the scanner attached, run:
+The SV600 enumerates as two USB devices:
 
-```sh
-./scripts/probe-sv600.sh
-```
+| USB ID | Function |
+| --- | --- |
+| `04c5:128e` | Scan engine: vendor-class bulk interface for control and full-resolution image data |
+| `04c5:13ba` | Standard UVC camera, used for motion and page-turn detection |
 
-It creates a timestamped report in `captures/probe-*`. It only reads USB/sysfs
-metadata and kernel/udev state: it never opens an interface for I/O, sends scan
-commands, changes a driver binding, or writes to the scanner. Review the
-report before sharing it because USB serial numbers may be included.
+The head sits on the scanner's foot and rotates to sweep a scan line across
+the bed. Each scan line looks a little further from the foot than the last. In
+the raw image the device rows are already evenly spaced on the bed, but each
+row's horizontal magnification falls with distance. A rectangular page
+therefore comes out as a trapezoid with gently bowed sides. Correction
+amounts to one smooth, uniform horizontal scale and offset per row. See
+[`docs/calibration.md`](docs/calibration.md).
 
-The same first milestone also has a small C/libusb inspection tool:
+## Build
+
+Requirements: CMake ≥ 3.20, a C11 compiler, and `libusb-1.0` (development
+package). The Python tools need Python 3 with `numpy`, `Pillow` and `scipy`.
 
 ```sh
 cmake -S . -B build
 cmake --build build
 ctest --test-dir build --output-on-failure
-./build/sv600-inspect
 ```
 
-`sv600-inspect` only enumerates libusb's device/configuration metadata. Its
-source contains no `libusb_open`, `libusb_claim_interface`, control transfer,
-bulk transfer, or configuration-changing call.
+## Usage
 
-`sv600-inquiry-frame` prints the exact, **unsent**, bulk frame for a standard
-SCSI INQUIRY. It is the first testable transport artifact; live I/O is not
-implemented yet.
+### 1. Give your user access to the scan engine
 
-`sv600-inquiry --execute` is the sole live probe currently available. It sends
-one read-only standard INQUIRY and checks its data/status phases. It neither
-detaches drivers nor retries, resets, scans, writes settings, or asks for
-additional diagnostic data after an error.
+The scan engine has no kernel driver. Allow your desktop session to open only
+that USB function with a `uaccess` udev rule, described in
+[`docs/device-access.md`](docs/device-access.md). Don't use `chmod 666` or a
+rule covering every Fujitsu device.
 
-`sv600-vpd --execute` is the next read-only probe. It uses the same verified
-transport to request vendor page `0xf0`, the capability page requested by the
-SANE Fujitsu backend. It prints the raw reply for versioned decoding.
+### 2. Check the scanner without changing anything
 
-`sv600-status --execute --watch` uses the `GET_HW_STATUS` poll observed in a
-Windows ScanSnap Home trace. It reports the physical START switch as a level
-change and has no START/STOP command path.
+```sh
+./scripts/probe-sv600.sh          # sysfs/udev report only, no USB I/O
+./build/sv600-inspect             # libusb descriptors only, never opens the device
+./build/sv600-inquiry --execute   # one read-only SCSI INQUIRY
+./build/sv600-vpd --execute       # read the vendor capability page 0xf0
+./build/sv600-status --execute --watch   # polls status only, shows START presses
+```
 
-`sv600-scan-plan` prints the observed A3/Auto, 300-dpi control sequence, but
-is structurally unable to open USB or send it. It is a review/test artifact,
-not a scan command.
+### 3. Scan
 
-`sv600-acquire --dry-run` is also USB-inert. Its separate, explicit execution
-mode (`--execute --output PATH`) waits for the physical START button, runs one
-fixed observed A3/Auto 300-dpi acquisition, and writes unprocessed scan-engine
-bytes to a *new* mode-0600 file. It never sends STOP, power-off, reset, or
-firmware commands; use the physical STOP button to end a scan. Do not run it
-while the scan engine is attached to the Windows VM.
+```sh
+./build/sv600-acquire --execute --output scan.raw
+```
 
-The controlled Linux acquisition path has completed one full physical scan:
-153 image reads, the normal terminal `0x02`, a clean `REQUEST SENSE`, and pixel
-metadata of 5572×4429. The output remains a forensic raw stream, not an image
-format. Its transport length is currently eight RGB row strides larger than the
-metadata height, so consumers must preserve it unchanged until that framing is
-explained.
+The tool waits for you to press **START** on the scanner. It then runs one
+A3 / Auto 300-dpi colour scan and writes the raw scan-engine stream to a new
+file with mode 0600. It never sends STOP, power, reset or firmware commands;
+use the physical STOP button to end a scan early. Don't run it while the
+scanner is passed through to a virtual machine.
 
-`sv600-raw-inspect --input RAW --metadata-height 4429` reports only framing
-metadata for an acquired raw file. For the currently observed 153-block stream,
-it identifies the eight surplus row strides without reading or printing pixel
-values. `sv600-raw-to-ppm` is an explicit offline preview exporter: it requires
-the expected geometry and an explicit trailing-row count, writes a new
-mode-0600 PPM only, and does no colour reordering or optical correction.
-The first exported 5572×4429 PPM has been visually validated as plausible in
-device component order; this is the baseline output path, not a claim of
-factory-equivalent geometric or colour correction.
+### 4. Convert and correct
 
-`tools/sv600-pair-register.py` is an offline first-stage calibration helper.
-Given a Linux baseline PPM and an embedded image extracted from a paired
-Windows PDF, it writes only a JSON global scale/translation estimate and phase
-correlation confidence, plus a grid of local residual measurements. It does
-not alter either image or create corrected pixels; local optical fitting is
-intentionally a later, separately validated step.
+```sh
+# Raw stream → uncorrected 5572×4429 PPM. The stream ends with 8 padding rows.
+./build/sv600-raw-to-ppm --input scan.raw --output scan.ppm \
+    --width 5572 --height 4429 --drop-trailing-rows 8
 
-`tools/sv600-geometry.py` is that step. `fit` derives a geometric model from a
-paired Linux PPM and Windows reference image of the same unmoved objects. It
-undoes ScanSnap's automatic rotation and refuses to overwrite its JSON output.
-`apply` writes a new geometrically corrected PPM from a baseline PPM and a
-model. It does no colour, illumination, or channel-registration correction.
-The model and its measured limits are described in
-[`docs/calibration.md`](docs/calibration.md).
+# Apply a geometry model (see below) → corrected PPM
+tools/sv600-geometry.py apply --input scan.ppm --model model.json --output corrected.ppm
+```
 
-`tools/sv600-trace-timeline.py CAPTURE.pcapng` decodes a USBPcap capture
-offline. It invokes `tshark` and prints only command/control metadata, transfer
-lengths, and status codes; it intentionally never prints bulk-IN contents,
-which may be document pixels. The scan-engine USB address can be supplied with
-`--device-address` when it is not `2` in that capture.
+The PPM keeps the device's colour-component order. No colour, illumination or
+sharpening is applied yet.
 
-`tools/sv600-trace-image-stats.py CAPTURE.pcapng` reports only aggregate image
-transfer statistics (entropy, zero ratio, and modulo-three channel-position
-statistics). It requires `python3-numpy`, does not write an image, and never
-prints pixel values.
+### 5. Build a geometry model
 
-## Development rules
+No calibrated model ships yet. To build one, scan the same unmoved,
+**texture-rich** objects (for example comic-book covers filling the bed) once
+with `sv600-acquire` and once with ScanSnap on Windows. Then extract the
+Windows image without resampling, and fit:
 
-- Keep raw captures and vendor software out of Git. Store only a manifest with
-  SHA-256, provenance, capture conditions, and a redaction note.
-- Treat `04c5:128e` as stateful: begin by replaying no commands. Capture a
-  known-good Windows scan before experimenting with one command at a time.
-- Never send firmware-update or undocumented write commands during transport
-  discovery.
-- Separate transport acquisition from image processing. The vendored reference
-  project is useful protocol evidence, but its Wine/proprietary-DLL pipeline is
-  not a dependency of an open transport backend.
+```sh
+pdfimages -j windows.pdf windows          # writes windows-000.jpg
+tools/sv600-geometry.py fit --linux scan.ppm --windows windows-000.jpg --model model.json
+```
 
-The current observed hardware topology and the button/camera investigation plan
-are in [`docs/roadmap.md`](docs/roadmap.md).
+`fit` detects ScanSnap's automatic rotation and absorbs its per-session crop
+offset. A model fitted this way follows ScanSnap's output, which measured
+about 0.7–1.3 % larger than true size against a ruler. Anchoring the scale to a
+ruler is described in [`docs/calibration.md`](docs/calibration.md). It will
+become a tool, and a ready-made model will ship, once it has been checked on
+more units.
 
-Host-side permissions for the unbound scan engine are covered in
-[`docs/device-access.md`](docs/device-access.md). This development sandbox can
-read its sysfs descriptors but deliberately has no `/dev/bus/usb` access, so
-live probes must be run on the host after reviewing that document.
+## Tools
 
-## Reference implementation
+| Tool | Touches the scanner? | Purpose |
+| --- | --- | --- |
+| `scripts/probe-sv600.sh` | no (sysfs only) | Identification report for bug reports |
+| `sv600-inspect` | no | libusb descriptor dump |
+| `sv600-inquiry-frame` | no | Print an unsent INQUIRY bulk frame |
+| `sv600-scan-plan` | no | Print the scan command sequence (cannot send it) |
+| `sv600-inquiry --execute` | read-only | Standard INQUIRY |
+| `sv600-vpd --execute` | read-only | Vendor capability page `0xf0` |
+| `sv600-status --execute [--watch]` | read-only | Hardware status, START button |
+| `sv600-acquire --execute --output PATH` | **scans** | One full scan to a raw file (`--dry-run` does no I/O) |
+| `sv600-raw-inspect` | no | Raw stream framing report, no pixels printed |
+| `sv600-raw-to-ppm` | no | Raw stream → uncorrected PPM |
+| `tools/sv600-geometry.py fit/apply` | no | Fit and apply geometric correction |
+| `tools/sv600-pair-register.py` | no | First-stage global Linux/Windows registration (JSON only) |
+| `tools/sv600-trace-timeline.py` | no | Decode a USBPcap capture into a command timeline, no pixel data |
+| `tools/sv600-trace-image-stats.py` | no | Aggregate image-transfer statistics from a capture |
 
-`vendor/scansnap-sv600` is a pinned submodule at a specific upstream commit.
-It is research input only. Do not install its Debian package from this
-workspace: that package diverts the system-wide Fujitsu SANE backend.
-The specific static-review findings and reuse boundary are in
-[`docs/vendor-audit.md`](docs/vendor-audit.md).
+## Safety principles
 
-An open measurement path for future optical correction is documented in
-[`docs/calibration.md`](docs/calibration.md). It does not use the vendored
-package or proprietary runtime files.
+- **Observe before acting.** Commands were decoded from passive captures of
+  the official Windows software. A command is sent from Linux only after its
+  behaviour is understood.
+- **Never** send firmware-update, reset, or undocumented write commands.
+- Tools that open the device require an explicit `--execute`. Tools that write
+  files refuse to overwrite existing ones.
+- **Keep captures private.** Raw scans, PDFs and USB captures can contain your
+  documents and the scanner's serial number. `captures/`, `*.pdf` and `*.pcap*`
+  are ignored by git. Share only reports you have reviewed.
+
+## Documentation
+
+- [`docs/roadmap.md`](docs/roadmap.md): decoded protocol, evidence and open questions
+- [`docs/calibration.md`](docs/calibration.md): optical model, measurements, calibration procedures
+- [`docs/device-access.md`](docs/device-access.md): udev permissions
+- [`docs/vendor-audit.md`](docs/vendor-audit.md): why the earlier third-party
+  `scansnap-sv600` package (which diverts the system SANE Fujitsu backend and
+  uses proprietary DLLs under Wine) is not used, and what was learned from it
+
+## Contributing
+
+Reports from other SV600 units are especially welcome. They show whether the
+protocol and the optical model hold across devices. Please attach the output of
+`scripts/probe-sv600.sh` after removing the serial number. Don't attach raw
+scans or USB captures.
 
 ## License
 

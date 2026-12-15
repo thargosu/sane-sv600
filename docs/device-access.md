@@ -35,8 +35,9 @@ Replace `001/NNN` with the bus/device node reported by `lsusb`.
 ## Boundaries
 
 - Do **not** use `chmod 666` or a broad rule for all Fujitsu USB devices.
-- Do **not** install the vendored project’s Debian package just to obtain this
-  access: it also diverts the system-wide Fujitsu SANE backend.
+- Do **not** install the third-party `scansnap-sv600` Debian package just to
+  obtain this access: it also diverts the system-wide Fujitsu SANE backend
+  (see [`vendor-audit.md`](vendor-audit.md)).
 - A container must be given the USB device explicitly (for example by its
   runtime); host udev ACLs alone do not make `/dev/bus/usb` appear inside the
   container.
