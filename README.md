@@ -76,6 +76,18 @@ rule covering every Fujitsu device.
 
 ### 3. Scan
 
+The quick way, once you have a geometry model (step 5), is the one-shot
+script. It waits for **START**, then acquires, converts, corrects the
+geometry and writes a 300-dpi image, deleting the intermediate files:
+
+```sh
+scripts/sv600-scan.sh                  # ./scan-YYYYmmdd-HHMMSS.png
+scripts/sv600-scan.sh letter.jpg       # PNG, JPEG or TIFF by extension
+SV600_MODEL=model.json scripts/sv600-scan.sh   # or -m model.json
+```
+
+The steps it runs are:
+
 ```sh
 ./build/sv600-acquire --execute --output scan.raw
 ```
@@ -124,6 +136,7 @@ more units.
 | Tool | Touches the scanner? | Purpose |
 | --- | --- | --- |
 | `scripts/probe-sv600.sh` | no (sysfs only) | Identification report for bug reports |
+| `scripts/sv600-scan.sh` | yes (one scan) | One-shot scan to a corrected PNG/JPEG/TIFF |
 | `sv600-inspect` | no | libusb descriptor dump |
 | `sv600-inquiry-frame` | no | Print an unsent INQUIRY bulk frame |
 | `sv600-scan-plan` | no | Print the scan command sequence (cannot send it) |
