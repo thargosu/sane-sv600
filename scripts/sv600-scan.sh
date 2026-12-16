@@ -48,7 +48,7 @@
 
 set -euo pipefail
 
-here=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
+here=$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/.." && pwd)
 build=${SV600_BUILD:-$here/build}
 model=${SV600_MODEL:-$here/captures/geometry-model-v1.json}
 keep=0
