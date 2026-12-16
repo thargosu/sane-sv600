@@ -23,7 +23,8 @@ gscan2pdf and other SANE front ends.
 | Geometric correction | ✅ shape within about 0.2 px of ScanSnap; absolute scale about 1 % large until ruler anchoring ships |
 | Colour-channel registration | ✅ corrected by `apply` (built-in, 0.1/0.3 px RMS); remeasure with `sv600-geometry.py channels` |
 | Illumination / flat-field | ⏳ not started |
-| Other resolutions, modes, cropping | ⏳ not started |
+| Document crop, deskew, upright turn | ✅ `sv600-crop.py`, one or several documents on the mat |
+| Other resolutions and modes | ⏳ not started |
 | SANE backend | ⏳ planned |
 | UVC camera (`04c5:13ba`, page turning) | 👀 observed only, left to `uvcvideo` |
 
@@ -77,14 +78,25 @@ rule covering every Fujitsu device.
 ### 3. Scan
 
 The quick way, once you have a geometry model (step 5), is the one-shot
-script. It waits for **START**, then acquires, converts, corrects the
-geometry and writes a 300-dpi image, deleting the intermediate files:
+script. It waits for **START**, then acquires, converts and corrects the
+geometry. It then finds the document on the black mat, straightens and crops
+it, and turns it upright when Tesseract is installed and recognises the text.
+It writes a 300-dpi image and deletes the intermediate files:
 
 ```sh
 scripts/sv600-scan.sh                  # ./scan-YYYYmmdd-HHMMSS.png
 scripts/sv600-scan.sh letter.jpg       # PNG, JPEG or TIFF by extension
+scripts/sv600-scan.sh -M cards.jpg     # every document: cards-01.jpg, cards-02.jpg ...
+scripts/sv600-scan.sh -F bed.png       # whole bed, no cropping
 SV600_MODEL=model.json scripts/sv600-scan.sh   # or -m model.json
 ```
+
+Flat sheets within 2 % of A3, A4, A5, A6, B5, Letter or Legal are cropped
+to exactly that size. A closed book's crop includes its visible page edges,
+and its cover comes out a few per cent large because it sits above the bed.
+Documents that touch are found as one. For open books, use
+[ScanTailor Advanced](https://github.com/ScanTailor-Advanced/scantailor-advanced)
+on a `-F` scan.
 
 The steps it runs are:
 
@@ -138,7 +150,8 @@ more units.
 | Tool | Touches the scanner? | Purpose |
 | --- | --- | --- |
 | `scripts/probe-sv600.sh` | no (sysfs only) | Identification report for bug reports |
-| `scripts/sv600-scan.sh` | yes (one scan) | One-shot scan to a corrected PNG/JPEG/TIFF |
+| `scripts/sv600-scan.sh` | yes (one scan) | One-shot scan to a corrected, cropped PNG/JPEG/TIFF |
+| `tools/sv600-crop.py` | no | Find, deskew, crop and orient documents in a corrected image |
 | `sv600-inspect` | no | libusb descriptor dump |
 | `sv600-inquiry-frame` | no | Print an unsent INQUIRY bulk frame |
 | `sv600-scan-plan` | no | Print the scan command sequence (cannot send it) |

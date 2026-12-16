@@ -34,11 +34,14 @@
 # version of it, but you are not obliged to do so.  If you do not wish
 # to do so, delete this exception statement from your version.
 #
-# One-shot scan: wait for START, acquire, convert, correct geometry, and
-# write a PNG/JPEG/TIFF.  Intermediate files are removed on success.
+# One-shot scan: wait for START, acquire, convert, correct geometry, find
+# the document on the mat, straighten and crop it, and write a PNG/JPEG/TIFF.
+# Intermediate files are removed on success.
 #
 #   scripts/sv600-scan.sh                 # ./scan-YYYYmmdd-HHMMSS.png
 #   scripts/sv600-scan.sh letter.jpg      # ./letter.jpg
+#   scripts/sv600-scan.sh -M cards.jpg    # every document: cards-01.jpg, ...
+#   scripts/sv600-scan.sh -F bed.png      # whole bed, no cropping
 #   scripts/sv600-scan.sh -k page.png     # also keep page.raw and page.ppm
 #
 # Environment: SV600_MODEL (geometry model JSON), SV600_BUILD (build dir).
@@ -49,15 +52,18 @@ here=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 build=${SV600_BUILD:-$here/build}
 model=${SV600_MODEL:-$here/captures/geometry-model-v1.json}
 keep=0
+crop=single
 
 usage() {
-    echo "usage: ${0##*/} [-k] [-m model.json] [output.png|.jpg|.tif]" >&2
+    echo "usage: ${0##*/} [-k] [-F|-M] [-m model.json] [output.png|.jpg|.tif]" >&2
     exit 2
 }
 
-while getopts km:h opt; do
+while getopts kFMm:h opt; do
     case $opt in
         k) keep=1 ;;
+        F) crop=none ;;
+        M) crop=multi ;;
         m) model=$OPTARG ;;
         *) usage ;;
     esac
@@ -91,10 +97,21 @@ echo "Converting..."
 echo "Correcting geometry..."
 "$here/tools/sv600-geometry.py" apply --input "$work/scan.ppm" \
     --model "$model" --output "$work/corrected.ppm" >/dev/null
-magick "$work/corrected.ppm" -density 300 -units PixelsPerInch "$output"
+if [ "$crop" = none ]; then
+    magick "$work/corrected.ppm" -density 300 -units PixelsPerInch "$output"
+else
+    echo "Cropping..."
+    multi=()
+    [ "$crop" = multi ] && multi=(--multi)
+    if ! "$here/tools/sv600-crop.py" --input "$work/corrected.ppm" --output "$output" "${multi[@]}"; then
+        echo "Cropping failed; writing the whole bed instead" >&2
+        [ ! -e "$output" ] || { echo "refusing to overwrite $output" >&2; exit 1; }
+        magick "$work/corrected.ppm" -density 300 -units PixelsPerInch "$output"
+    fi
+fi
 
 if [ "$keep" = 1 ]; then
     mv -n "$work/scan.raw" "$base.raw"
     mv -n "$work/scan.ppm" "$base.ppm"
 fi
-echo "Wrote $output"
+[ "$crop" != none ] || echo "Wrote $output"
