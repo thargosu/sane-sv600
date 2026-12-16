@@ -61,8 +61,10 @@ offset is a property of the device, not of a session, so a built-in default
 is used.  ``channels`` measures it again from any textured baseline PPM.
 
 ``apply`` writes a new corrected PPM from a baseline PPM and a model, and
-registers components 0 and 2 onto component 1.  It does no colour or
-illumination correction and keeps device component order.
+registers components 0 and 2 onto component 1.  By default it then converts
+the device values to sRGB with a global tone curve and 3x3 matrix fitted to
+ScanSnap's output (see DEFAULT_COLOUR).  It does no illumination (flat-field)
+correction yet.
 """
 
 from __future__ import annotations
@@ -109,6 +111,17 @@ CHANNEL_DEGREE = 3
 DEFAULT_CHANNELS = {
     "dx_coefficients": [-1.7608, -0.0012, 0.9897, -0.3847, 3.9188, -1.9409, -0.5114, 1.5796],
     "dy_coefficients": [0.7229, -1.1311, 16.7761, -0.1815, 0.1134, -1.0844, -0.1865, 1.8892],
+}
+
+# Device values to sRGB: linear = (device/255)**gamma, rgb_linear = matrix @
+# linear, then the sRGB transfer curve.  Fitted on 2026-12-16 against a
+# ScanSnap Manager scan of the same unmoved comic cover (smooth areas, global
+# fit, RMS 10.7 of 255; 25.5 without correction).  No illumination term yet.
+DEFAULT_COLOUR = {
+    "gamma": 1.4,
+    "matrix": [[2.2573, -0.7428, -0.0972],
+               [-0.0760, 1.7064, -0.3185],
+               [-0.0925, -0.0278, 1.5137]],
 }
 
 ROTATIONS = {
@@ -186,6 +199,14 @@ def channel_offset(channels: dict, u: np.ndarray, v: np.ndarray) -> tuple[np.nda
     basis = channel_basis(u, v)
     return (basis @ np.asarray(channels["dx_coefficients"]),
             basis @ np.asarray(channels["dy_coefficients"]))
+
+
+def to_srgb(device: np.ndarray, colour: dict) -> np.ndarray:
+    """Device-order uint8 RGB to sRGB uint8 with the global colour model."""
+    linear = (device.astype(np.float32) / 255.0) ** np.float32(colour["gamma"])
+    linear = np.clip(linear @ np.asarray(colour["matrix"], dtype=np.float32).T, 0.0, 1.0)
+    encoded = np.where(linear <= 0.0031308, 12.92 * linear, 1.055 * linear ** (1 / 2.4) - 0.055)
+    return (encoded * 255.0 + 0.5).astype(np.uint8)
 
 
 def load_gray(path: pathlib.Path, rotation: int = 0) -> np.ndarray:
@@ -417,12 +438,15 @@ def command_apply(args: argparse.Namespace) -> int:
             output[top:top + len(ys), :, channel] = ndimage.map_coordinates(
                 source[:, :, channel], [v + sign * dy, u + sign * dx],
                 order=args.order, mode="constant", cval=0.0)
+        if not args.no_colour:
+            output[top:top + len(ys)] = to_srgb(output[top:top + len(ys)], DEFAULT_COLOUR)
     with open(args.output, "xb") as handle:
         handle.write(f"P6\n{width} {height}\n255\n".encode("ascii"))
         handle.write(output.tobytes())
     args.output.chmod(0o600)
     print(f"Wrote {args.output}: {width}x{height} geometrically corrected"
-          f"{', colour-registered' if channels else ''}, device component order")
+          f"{', colour-registered' if channels else ''}"
+          f"{', device values' if args.no_colour else ', sRGB'}")
     return 0
 
 
@@ -458,6 +482,8 @@ def main() -> int:
                        help="colour registration from the channels command (default: built-in)")
     apply.add_argument("--no-channel-registration", action="store_true",
                        help="sample all components at the same position")
+    apply.add_argument("--no-colour", action="store_true",
+                       help="keep raw device values instead of converting to sRGB")
     apply.set_defaults(handler=command_apply)
 
     args = parser.parse_args()

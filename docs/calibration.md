@@ -116,3 +116,28 @@ accumulated error within about ±0.2 mm over 355 mm. This is an in-sample
 consistency check, not an independent validation. The ruler's graduated face
 also sits a few millimetres above the bed, so a flat reference is still needed
 to remove that height offset.
+
+## Colour and tone (first fit, 2026-12-16)
+
+Pair `colour-01`: a comic cover and a white sheet, scanned unmoved with
+`scan -F -k` and with ScanSnap Manager (colour, 300 dpi, no crop). The
+geometry fit on this pair gave 0.15/0.27 px RMS with the unchanged method.
+The Linux scan was mapped into the Windows frame (with channel
+registration), both were box-filtered over 9 px, and smooth areas were
+compared on an 8 px grid.
+
+- ScanSnap lifts shadows strongly: raw 16 becomes about 63, raw 64 about
+  140. Paper white (raw about 226) becomes 255.
+- Best global model: linear = (raw/255)^1.4, a 3x3 matrix, then the sRGB
+  curve. RMS 10.7 of 255, against 25.5 for no correction and 12.6 for a
+  diagonal (white-balance-only) matrix. It is `DEFAULT_COLOUR` in
+  `sv600-geometry.py`.
+- A per-channel power law plus a cubic position term reaches 3.5 to 4 %
+  RMS, so illumination varies a lot across the bed. The raw white sheet
+  ranges from 186 near the edge to clipped 255 near the middle. With only
+  a cover and one sheet, the position term extrapolates badly outside them,
+  so it is not used yet.
+
+Next: a white target covering the whole bed (several plain sheets) scanned
+on Linux alone gives the illumination field directly. Refit the colour model
+after flat-fielding.

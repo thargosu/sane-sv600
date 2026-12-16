@@ -22,7 +22,8 @@ gscan2pdf and other SANE front ends.
 | Raw stream → PPM | ✅ in device component order, uncorrected |
 | Geometric correction | ✅ shape within about 0.2 px of ScanSnap; absolute scale about 1 % large until ruler anchoring ships |
 | Colour-channel registration | ✅ corrected by `apply` (built-in, 0.1/0.3 px RMS); remeasure with `sv600-geometry.py channels` |
-| Illumination / flat-field | ⏳ not started |
+| Colour (tone curve, white balance) | ✅ global sRGB conversion fitted to ScanSnap (about 11 of 255 RMS); `--no-colour` for raw values |
+| Illumination / flat-field | ⏳ measured about 30 % fall-off across the bed; needs a full-bed white target |
 | Document crop, deskew, upright turn | ✅ `sv600-crop.py`, one or several documents on the mat |
 | Other resolutions and modes | ⏳ not started |
 | SANE backend | ⏳ planned |
@@ -122,8 +123,9 @@ tools/sv600-geometry.py apply --input scan.ppm --model model.json --output corre
 ```
 
 `apply` also realigns the three colour components, which otherwise drift up
-to about 14 px apart towards the far edge. The PPM keeps the device's
-colour-component order. No colour, illumination or
+to about 14 px apart towards the far edge, and converts the device values to
+sRGB with a tone curve and colour matrix fitted to ScanSnap's output
+(`--no-colour` keeps the raw values). No illumination or
 sharpening is applied yet.
 
 ### 5. Build a geometry model

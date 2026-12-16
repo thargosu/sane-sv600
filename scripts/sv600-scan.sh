@@ -94,19 +94,27 @@ echo "Press START on the scanner..."
 echo "Converting..."
 "$build/sv600-raw-to-ppm" --input "$work/scan.raw" --output "$work/scan.ppm" \
     --width 5572 --height 4429 --drop-trailing-rows 8 >/dev/null
+full_bed() {
+    "$here/tools/sv600-geometry.py" apply --input "$work/scan.ppm" \
+        --model "$model" --output "$work/srgb.ppm" >/dev/null
+    magick "$work/srgb.ppm" -density 300 -units PixelsPerInch "$output"
+}
+
 echo "Correcting geometry..."
-"$here/tools/sv600-geometry.py" apply --input "$work/scan.ppm" \
-    --model "$model" --output "$work/corrected.ppm" >/dev/null
 if [ "$crop" = none ]; then
-    magick "$work/corrected.ppm" -density 300 -units PixelsPerInch "$output"
+    full_bed
 else
+    # Find documents on raw device values, where the mat is darkest; each
+    # crop is converted to sRGB afterwards.
+    "$here/tools/sv600-geometry.py" apply --no-colour --input "$work/scan.ppm" \
+        --model "$model" --output "$work/corrected.ppm" >/dev/null
     echo "Cropping..."
     multi=()
     [ "$crop" = multi ] && multi=(--multi)
-    if ! "$here/tools/sv600-crop.py" --input "$work/corrected.ppm" --output "$output" "${multi[@]}"; then
+    if ! "$here/tools/sv600-crop.py" --to-srgb --input "$work/corrected.ppm" --output "$output" "${multi[@]}"; then
         echo "Cropping failed; writing the whole bed instead" >&2
         [ ! -e "$output" ] || { echo "refusing to overwrite $output" >&2; exit 1; }
-        magick "$work/corrected.ppm" -density 300 -units PixelsPerInch "$output"
+        full_bed
     fi
 fi
 

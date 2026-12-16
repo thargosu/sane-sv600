@@ -35,7 +35,9 @@
 # to do so, delete this exception statement from your version.
 """Find documents on the SV600 black mat, straighten and crop them.
 
-Works on a geometry-corrected 300-dpi image (PNG, JPEG, TIFF or PPM).
+Works on a geometry-corrected 300-dpi image (PNG, JPEG, TIFF or PPM).  The
+mat thresholds are tuned for raw device values (sv600-geometry.py apply
+--no-colour); pass --to-srgb to convert each crop to sRGB afterwards.
 
 1. Separate documents from the near-black mat by brightness, at 75 dpi.
 2. Close gaps, fill holes, and keep the largest region (or every region
@@ -53,6 +55,7 @@ true size, so they rarely snap; flat sheets do.
 from __future__ import annotations
 
 import argparse
+import importlib.util
 import pathlib
 import shutil
 import subprocess
@@ -172,6 +175,15 @@ def upright_rotation(page: np.ndarray, minimum_confidence: float) -> int:
     return rotate if confidence >= minimum_confidence else 0
 
 
+def load_colour():
+    """to_srgb and DEFAULT_COLOUR from sv600-geometry.py next to this file."""
+    path = pathlib.Path(__file__).resolve().with_name("sv600-geometry.py")
+    spec = importlib.util.spec_from_file_location("sv600_geometry", path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return lambda page: module.to_srgb(page, module.DEFAULT_COLOUR)
+
+
 def output_paths(output: pathlib.Path, count: int) -> list[pathlib.Path]:
     if count == 1:
         return [output]
@@ -189,10 +201,13 @@ def main() -> int:
     parser.add_argument("--snap-tolerance", type=float, default=0.02,
                         help="relative size difference to snap to A3/A4/A5/A6/B5/Letter/Legal (0 disables)")
     parser.add_argument("--threshold", type=float, help="mat/document brightness threshold (default: auto)")
+    parser.add_argument("--to-srgb", action="store_true",
+                        help="input holds device values; convert each crop with the default colour model")
     parser.add_argument("--no-orient", action="store_true", help="skip Tesseract upright detection")
     parser.add_argument("--orient-confidence", type=float, default=2.0)
     args = parser.parse_args()
 
+    convert = load_colour() if args.to_srgb else None
     with Image.open(args.input) as source:
         image = np.asarray(source.convert("RGB"))
     regions = find_regions(image, args.multi, args.minimum_area_cm2, args.threshold)
@@ -210,6 +225,8 @@ def main() -> int:
         margin = 2 * args.margin_mm * PX_PER_MM
         width, height, paper = snap(width + margin, height + margin, args.snap_tolerance)
         page = extract(image, centre, width, height, angle)
+        if convert:
+            page = convert(page)
         turn = 0 if args.no_orient else upright_rotation(page, args.orient_confidence)
         if turn:
             page = np.rot90(page, k=-turn // 90)

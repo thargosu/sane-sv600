@@ -104,6 +104,14 @@ def test_default_channels_grow_away_from_foot() -> None:
     assert 0 < dy[0] < 2 and 10 < dy[1] < 16, dy
 
 
+def test_colour_keeps_black_and_clips_paper_white() -> None:
+    device = np.array([[[0, 0, 0], [226, 225, 228], [128, 128, 128]]], dtype=np.uint8)
+    srgb = geometry.to_srgb(device, geometry.DEFAULT_COLOUR)
+    assert srgb[0, 0].max() == 0
+    assert srgb[0, 1].min() >= 250, srgb[0, 1]  # ScanSnap maps paper white to white
+    assert 150 < int(srgb[0, 2].mean()) < 230, srgb[0, 2]  # mid-grey is lifted
+
+
 if __name__ == "__main__":
     for name, test in sorted(globals().items()):
         if name.startswith("test_"):
