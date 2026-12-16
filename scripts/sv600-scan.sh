@@ -44,6 +44,8 @@
 #   scripts/sv600-scan.sh -F bed.png      # whole bed, no cropping
 #   scripts/sv600-scan.sh -k page.png     # also keep page.raw and page.ppm
 #
+#   scripts/sv600-scan.sh -s 1 page.png   # sharpen like ScanSnap (0 = off)
+#
 # Environment: SV600_MODEL (geometry model JSON), SV600_BUILD (build dir).
 
 set -euo pipefail
@@ -53,17 +55,19 @@ build=${SV600_BUILD:-$here/build}
 model=${SV600_MODEL:-$here/captures/geometry-model-v1.json}
 keep=0
 crop=single
+sharpen=()
 
 usage() {
-    echo "usage: ${0##*/} [-k] [-F|-M] [-m model.json] [output.png|.jpg|.tif]" >&2
+    echo "usage: ${0##*/} [-k] [-F|-M] [-s sharpen] [-m model.json] [output.png|.jpg|.tif]" >&2
     exit 2
 }
 
-while getopts kFMm:h opt; do
+while getopts kFMs:m:h opt; do
     case $opt in
         k) keep=1 ;;
         F) crop=none ;;
         M) crop=multi ;;
+        s) sharpen=(--sharpen "$OPTARG") ;;
         m) model=$OPTARG ;;
         *) usage ;;
     esac
@@ -96,7 +100,7 @@ echo "Converting..."
     --width 5572 --height 4429 --drop-trailing-rows 8 >/dev/null
 full_bed() {
     "$here/tools/sv600-geometry.py" apply --input "$work/scan.ppm" \
-        --model "$model" --output "$work/srgb.ppm" >/dev/null
+        --model "$model" --output "$work/srgb.ppm" "${sharpen[@]}" >/dev/null
     magick "$work/srgb.ppm" -density 300 -units PixelsPerInch "$output"
 }
 
@@ -111,7 +115,7 @@ else
     echo "Cropping..."
     multi=()
     [ "$crop" = multi ] && multi=(--multi)
-    if ! "$here/tools/sv600-crop.py" --to-srgb --input "$work/corrected.ppm" --output "$output" "${multi[@]}"; then
+    if ! "$here/tools/sv600-crop.py" --to-srgb "${sharpen[@]}" --input "$work/corrected.ppm" --output "$output" "${multi[@]}"; then
         echo "Cropping failed; writing the whole bed instead" >&2
         [ ! -e "$output" ] || { echo "refusing to overwrite $output" >&2; exit 1; }
         full_bed

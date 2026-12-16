@@ -112,6 +112,16 @@ def test_colour_keeps_black_and_clips_paper_white() -> None:
     assert 150 < int(srgb[0, 2].mean()) < 230, srgb[0, 2]  # mid-grey is lifted
 
 
+def test_sharpen_keeps_flat_areas_and_steepens_edges() -> None:
+    image = np.full((40, 40, 3), 120, dtype=np.uint8)
+    image[:, 20:] = 200
+    soft = np.asarray(geometry.ndimage.gaussian_filter(image.astype(np.float32), (0, 1.5, 0)) + 0.5, dtype=np.uint8)
+    sharp = geometry.sharpen(soft, 1.0)
+    assert np.array_equal(sharp[:, :5], soft[:, :5]) and np.array_equal(sharp[:, -5:], soft[:, -5:])
+    assert np.abs(np.diff(sharp[20, :, 1].astype(int))).max() > np.abs(np.diff(soft[20, :, 1].astype(int))).max()
+    assert np.array_equal(geometry.sharpen(soft, 0), soft)
+
+
 if __name__ == "__main__":
     for name, test in sorted(globals().items()):
         if name.startswith("test_"):

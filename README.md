@@ -23,6 +23,7 @@ gscan2pdf and other SANE front ends.
 | Geometric correction | ✅ shape within about 0.2 px of ScanSnap; absolute scale about 1 % large until ruler anchoring ships |
 | Colour-channel registration | ✅ corrected by `apply` (built-in, 0.1/0.3 px RMS); remeasure with `sv600-geometry.py channels` |
 | Colour (tone curve, white balance) | ✅ global sRGB conversion fitted to ScanSnap (about 11 of 255 RMS); `--no-colour` for raw values |
+| Sharpening | ✅ luminance band boost shaped like ScanSnap's, half strength by default (`-s 0..1`) |
 | Illumination / flat-field | ⏳ measured about 30 % fall-off across the bed; needs a full-bed white target |
 | Document crop, deskew, upright turn | ✅ `sv600-crop.py`, one or several documents on the mat |
 | Other resolutions and modes | ⏳ not started |
@@ -89,6 +90,7 @@ scripts/sv600-scan.sh                  # ./scan-YYYYmmdd-HHMMSS.png
 scripts/sv600-scan.sh letter.jpg       # PNG, JPEG or TIFF by extension
 scripts/sv600-scan.sh -M cards.jpg     # every document: cards-01.jpg, cards-02.jpg ...
 scripts/sv600-scan.sh -F bed.png       # whole bed, no cropping
+scripts/sv600-scan.sh -s 1 page.png    # sharpen as much as ScanSnap (0 = off, default 0.5)
 SV600_MODEL=model.json scripts/sv600-scan.sh   # or -m model.json
 ```
 

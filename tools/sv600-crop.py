@@ -175,13 +175,13 @@ def upright_rotation(page: np.ndarray, minimum_confidence: float) -> int:
     return rotate if confidence >= minimum_confidence else 0
 
 
-def load_colour():
-    """to_srgb and DEFAULT_COLOUR from sv600-geometry.py next to this file."""
+def load_colour(amount: float):
+    """The final colour and sharpening step from sv600-geometry.py next to this file."""
     path = pathlib.Path(__file__).resolve().with_name("sv600-geometry.py")
     spec = importlib.util.spec_from_file_location("sv600_geometry", path)
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
-    return lambda page: module.to_srgb(page, module.DEFAULT_COLOUR)
+    return lambda page: module.finish(page, module.DEFAULT_SHARPEN if amount is None else amount)
 
 
 def output_paths(output: pathlib.Path, count: int) -> list[pathlib.Path]:
@@ -202,12 +202,13 @@ def main() -> int:
                         help="relative size difference to snap to A3/A4/A5/A6/B5/Letter/Legal (0 disables)")
     parser.add_argument("--threshold", type=float, help="mat/document brightness threshold (default: auto)")
     parser.add_argument("--to-srgb", action="store_true",
-                        help="input holds device values; convert each crop with the default colour model")
+                        help="input holds device values; convert each crop to sRGB and sharpen it")
+    parser.add_argument("--sharpen", type=float, help="with --to-srgb: detail boost (default as apply)")
     parser.add_argument("--no-orient", action="store_true", help="skip Tesseract upright detection")
     parser.add_argument("--orient-confidence", type=float, default=2.0)
     args = parser.parse_args()
 
-    convert = load_colour() if args.to_srgb else None
+    convert = load_colour(args.sharpen) if args.to_srgb else None
     with Image.open(args.input) as source:
         image = np.asarray(source.convert("RGB"))
     regions = find_regions(image, args.multi, args.minimum_area_cm2, args.threshold)

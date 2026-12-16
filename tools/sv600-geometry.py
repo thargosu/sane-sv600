@@ -63,8 +63,9 @@ is used.  ``channels`` measures it again from any textured baseline PPM.
 ``apply`` writes a new corrected PPM from a baseline PPM and a model, and
 registers components 0 and 2 onto component 1.  By default it then converts
 the device values to sRGB with a global tone curve and 3x3 matrix fitted to
-ScanSnap's output (see DEFAULT_COLOUR).  It does no illumination (flat-field)
-correction yet.
+ScanSnap's output (see DEFAULT_COLOUR) and sharpens the brightness with a
+band boost shaped like ScanSnap's (see SHARPEN).  It does no illumination
+(flat-field) correction yet.
 """
 
 from __future__ import annotations
@@ -123,6 +124,12 @@ DEFAULT_COLOUR = {
                [-0.0760, 1.7064, -0.3185],
                [-0.0925, -0.0278, 1.5137]],
 }
+
+# Luminance band boost: Y += amount * K * (G(s1) * Y - G(s2) * Y).  amount 1.0
+# matches the detail boost measured on ScanSnap output (up to 3.3x at a 5 px
+# period); ScanSnap also denoises, so the default is half of that.
+SHARPEN = {"k": 6.933, "sigma_fine": 0.978, "sigma_coarse": 1.565}
+DEFAULT_SHARPEN = 0.5
 
 ROTATIONS = {
     0: None,
@@ -207,6 +214,21 @@ def to_srgb(device: np.ndarray, colour: dict) -> np.ndarray:
     linear = np.clip(linear @ np.asarray(colour["matrix"], dtype=np.float32).T, 0.0, 1.0)
     encoded = np.where(linear <= 0.0031308, 12.92 * linear, 1.055 * linear ** (1 / 2.4) - 0.055)
     return (encoded * 255.0 + 0.5).astype(np.uint8)
+
+
+def sharpen(image: np.ndarray, amount: float) -> np.ndarray:
+    """Boost fine luminance detail of an sRGB uint8 image (no colour halos)."""
+    if amount <= 0:
+        return image
+    luma = image.astype(np.float32) @ np.array([0.299, 0.587, 0.114], dtype=np.float32)
+    detail = amount * SHARPEN["k"] * (ndimage.gaussian_filter(luma, SHARPEN["sigma_fine"])
+                                      - ndimage.gaussian_filter(luma, SHARPEN["sigma_coarse"]))
+    return np.clip(image + detail[..., None] + 0.5, 0, 255).astype(np.uint8)
+
+
+def finish(device: np.ndarray, amount: float = DEFAULT_SHARPEN) -> np.ndarray:
+    """Device values to the final sRGB look: colour model, then sharpening."""
+    return sharpen(to_srgb(device, DEFAULT_COLOUR), amount)
 
 
 def load_gray(path: pathlib.Path, rotation: int = 0) -> np.ndarray:
@@ -440,6 +462,8 @@ def command_apply(args: argparse.Namespace) -> int:
                 order=args.order, mode="constant", cval=0.0)
         if not args.no_colour:
             output[top:top + len(ys)] = to_srgb(output[top:top + len(ys)], DEFAULT_COLOUR)
+    if not args.no_colour:
+        output = sharpen(output, args.sharpen)
     with open(args.output, "xb") as handle:
         handle.write(f"P6\n{width} {height}\n255\n".encode("ascii"))
         handle.write(output.tobytes())
@@ -483,7 +507,9 @@ def main() -> int:
     apply.add_argument("--no-channel-registration", action="store_true",
                        help="sample all components at the same position")
     apply.add_argument("--no-colour", action="store_true",
-                       help="keep raw device values instead of converting to sRGB")
+                       help="keep raw device values instead of converting to sRGB (no sharpening)")
+    apply.add_argument("--sharpen", type=float, default=DEFAULT_SHARPEN,
+                       help=f"detail boost, 0 off, 1 ScanSnap-like (default {DEFAULT_SHARPEN})")
     apply.set_defaults(handler=command_apply)
 
     args = parser.parse_args()

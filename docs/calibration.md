@@ -141,3 +141,13 @@ compared on an 8 px grid.
 Next: a white target covering the whole bed (several plain sheets) scanned
 on Linux alone gives the illumination field directly. Refit the colour model
 after flat-fielding.
+
+## Sharpness (2026-12-16)
+
+On `colour-01`, ScanSnap's output has 2.3 times steeper edges. The ratio of
+the two amplitude spectra (512 px tiles over the cover) rises from 1.2 at
+0.04 cycles/px to 3.5 at 0.20 cycles/px (a 5 px period) and falls back to
+1.0 near Nyquist. A luminance band boost, Y + K (G(0.98) Y - G(1.57) Y)
+with K = 6.93, follows that curve. ScanSnap also smooths noise, so the full
+boost looks grainier than its output. `apply` and `sv600-scan.sh` use half
+strength by default.
