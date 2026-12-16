@@ -54,8 +54,15 @@ writes a JSON model.  The Windows output is a reference for ScanSnap's
 correction, not physical ground truth; its crop also shifts by tens of pixels
 between sessions, so a fitted model carries that session's offset.
 
-``apply`` writes a new corrected PPM from a baseline PPM and a model.  It does
-no colour or illumination correction and keeps device component order.
+The three colour components come from separate sensor lines that do not see
+quite the same bed line: component 0 lands below component 1 and component 2
+above it by the same amount, growing to about 11 px far from the foot.  The
+offset is a property of the device, not of a session, so a built-in default
+is used.  ``channels`` measures it again from any textured baseline PPM.
+
+``apply`` writes a new corrected PPM from a baseline PPM and a model, and
+registers components 0 and 2 onto component 1.  It does no colour or
+illumination correction and keeps device component order.
 """
 
 from __future__ import annotations
@@ -76,6 +83,7 @@ except ImportError as error:
 Image.MAX_IMAGE_PIXELS = None
 
 FORMAT = "sv600-geometry/1"
+CHANNELS_FORMAT = "sv600-channels/1"
 DEVICE_WIDTH = 5572
 DEVICE_HEIGHT = 4429
 X_DEGREE = 3
@@ -92,6 +100,15 @@ SEED_MODEL = {
         -41.25219600920681, 4426.1591757666665, 2.7105348459799643,
         1.9583103043783012, 2.4058781036291066, 0.20445210364732702,
     ],
+}
+
+# Component 0 relative to component 1 (component 2 is the opposite), in device
+# pixels: d = P(v) + u*(e0 + e1*v) + u^2*(e2 + e3*v), P cubic.  Fitted on 870
+# patches from three 2026-12 sessions; RMS 0.11 px (x), 0.28 px (y).
+CHANNEL_DEGREE = 3
+DEFAULT_CHANNELS = {
+    "dx_coefficients": [-1.7608, -0.0012, 0.9897, -0.3847, 3.9188, -1.9409, -0.5114, 1.5796],
+    "dy_coefficients": [0.7229, -1.1311, 16.7761, -0.1815, 0.1134, -1.0844, -0.1865, 1.8892],
 }
 
 ROTATIONS = {
@@ -156,6 +173,19 @@ class Model:
             slope = np.polynomial.polynomial.polyval(vn, np.polynomial.polynomial.polyder(b)) + c2 * un
             vn = vn - residual / slope
         return un * DEVICE_WIDTH, vn * DEVICE_HEIGHT
+
+
+def channel_basis(u: np.ndarray, v: np.ndarray) -> np.ndarray:
+    un, vn = u / DEVICE_WIDTH, v / DEVICE_HEIGHT
+    return np.stack([vn ** k for k in range(CHANNEL_DEGREE + 1)]
+                    + [un, un * vn, un ** 2, un ** 2 * vn], axis=-1)
+
+
+def channel_offset(channels: dict, u: np.ndarray, v: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """Offset of component 0 from component 1 at device (u, v)."""
+    basis = channel_basis(u, v)
+    return (basis @ np.asarray(channels["dx_coefficients"]),
+            basis @ np.asarray(channels["dy_coefficients"]))
 
 
 def load_gray(path: pathlib.Path, rotation: int = 0) -> np.ndarray:
@@ -303,6 +333,55 @@ def command_fit(args: argparse.Namespace) -> int:
     return 0
 
 
+def measure_channels(image: np.ndarray, step: int = 100, half: int = 64) -> np.ndarray:
+    """Rows of (u, v, dx, dy): half the component 0 minus component 2 shift."""
+    found = []
+    for v in range(half, image.shape[0] - half, step):
+        for u in range(half, image.shape[1] - half, step):
+            window = image[v - half:v + half, u - half:u + half]
+            middle = window[:, :, 1]
+            if middle.std() < 6:
+                continue
+            x0, y0, conf0 = phase_shift(window[:, :, 0], middle)
+            x2, y2, conf2 = phase_shift(window[:, :, 2], middle)
+            if min(conf0, conf2) < 2 or max(abs(x0), abs(x2)) > 20 or max(abs(y0), abs(y2)) > 30:
+                continue
+            found.append((u, v, (x0 - x2) / 2, (y0 - y2) / 2))
+    return np.asarray(found, dtype=np.float64).reshape(-1, 4)
+
+
+def command_channels(args: argparse.Namespace) -> int:
+    if args.output.exists():
+        print(f"Refusing to overwrite {args.output}", file=sys.stderr)
+        return 2
+    parts = []
+    for path in args.input:
+        with Image.open(path) as image:
+            if image.mode != "RGB" or image.size != (DEVICE_WIDTH, DEVICE_HEIGHT):
+                print(f"{path} is not a {DEVICE_WIDTH}x{DEVICE_HEIGHT} RGB baseline PPM", file=sys.stderr)
+                return 2
+            parts.append(measure_channels(np.asarray(image, dtype=np.float32)))
+    found = np.concatenate(parts)
+    if len(found) < 50:
+        print(f"Only {len(found)} textured patches; scan something with more detail", file=sys.stderr)
+        return 1
+    basis = channel_basis(found[:, 0], found[:, 1])
+    report = {"format": CHANNELS_FORMAT, "patches": int(len(found))}
+    for name, column in (("dx", 2), ("dy", 3)):
+        keep = np.ones(len(found), dtype=bool)
+        for _ in range(4):
+            coefficients = np.linalg.lstsq(basis[keep], found[keep, column], rcond=None)[0]
+            error = basis @ coefficients - found[:, column]
+            keep = np.abs(error) < max(3 * 1.4826 * float(np.median(np.abs(error[keep]))), 0.3)
+        report[f"{name}_coefficients"] = coefficients.tolist()
+        report[f"rms_{name}_px"] = float(np.sqrt(np.mean(error[keep] ** 2)))
+    args.output.write_text(json.dumps(report, indent=1) + "\n")
+    far = channel_offset(report, np.array([DEVICE_WIDTH / 2]), np.array([DEVICE_HEIGHT - 300.0]))
+    print(f"Wrote {args.output}: {len(found)} patches, RMS {report['rms_dx_px']:.2f}/"
+          f"{report['rms_dy_px']:.2f} px, far-edge offset {far[0][0]:+.1f}/{far[1][0]:+.1f} px")
+    return 0
+
+
 def command_apply(args: argparse.Namespace) -> int:
     report = json.loads(args.model.read_text())
     if report.get("format") != FORMAT:
@@ -313,6 +392,14 @@ def command_apply(args: argparse.Namespace) -> int:
         return 2
     model = Model(report["x_coefficients"], report["y_coefficients"])
     width, height = report["output_frame"]
+    channels = None
+    if not args.no_channel_registration:
+        channels = DEFAULT_CHANNELS
+        if args.channels:
+            channels = json.loads(args.channels.read_text())
+            if channels.get("format") != CHANNELS_FORMAT:
+                print(f"{args.channels} is not a {CHANNELS_FORMAT} file", file=sys.stderr)
+                return 2
     with Image.open(args.input) as image:
         if image.mode != "RGB" or image.size != (DEVICE_WIDTH, DEVICE_HEIGHT):
             print(f"{args.input} is not a {DEVICE_WIDTH}x{DEVICE_HEIGHT} RGB baseline PPM", file=sys.stderr)
@@ -325,14 +412,17 @@ def command_apply(args: argparse.Namespace) -> int:
         ys = np.arange(top, min(top + chunk, height), dtype=np.float64)
         grid_x, grid_y = np.meshgrid(xs, ys)
         u, v = model.inverse(grid_x, grid_y)
-        for channel in range(3):
+        dx, dy = channel_offset(channels, u, v) if channels else (0.0, 0.0)
+        for channel, sign in ((0, 1.0), (1, 0.0), (2, -1.0)):
             output[top:top + len(ys), :, channel] = ndimage.map_coordinates(
-                source[:, :, channel], [v, u], order=args.order, mode="constant", cval=0.0)
+                source[:, :, channel], [v + sign * dy, u + sign * dx],
+                order=args.order, mode="constant", cval=0.0)
     with open(args.output, "xb") as handle:
         handle.write(f"P6\n{width} {height}\n255\n".encode("ascii"))
         handle.write(output.tobytes())
     args.output.chmod(0o600)
-    print(f"Wrote {args.output}: {width}x{height} geometrically corrected, device component order")
+    print(f"Wrote {args.output}: {width}x{height} geometrically corrected"
+          f"{', colour-registered' if channels else ''}, device component order")
     return 0
 
 
@@ -353,11 +443,21 @@ def main() -> int:
     fit.add_argument("--minimum-confidence", type=float, default=3.0)
     fit.set_defaults(handler=command_fit)
 
+    channels = commands.add_parser("channels", help="measure colour-component registration")
+    channels.add_argument("--input", type=pathlib.Path, nargs="+", required=True,
+                          help="one or more textured 5572x4429 baseline PPMs")
+    channels.add_argument("--output", type=pathlib.Path, required=True, help="new JSON path")
+    channels.set_defaults(handler=command_channels)
+
     apply = commands.add_parser("apply", help="write a corrected PPM using a model")
     apply.add_argument("--input", type=pathlib.Path, required=True, help="5572x4429 baseline PPM")
     apply.add_argument("--model", type=pathlib.Path, required=True)
     apply.add_argument("--output", type=pathlib.Path, required=True, help="new PPM path")
     apply.add_argument("--order", type=int, choices=[1, 3], default=1, help="interpolation order")
+    apply.add_argument("--channels", type=pathlib.Path,
+                       help="colour registration from the channels command (default: built-in)")
+    apply.add_argument("--no-channel-registration", action="store_true",
+                       help="sample all components at the same position")
     apply.set_defaults(handler=command_apply)
 
     args = parser.parse_args()

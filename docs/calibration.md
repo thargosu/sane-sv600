@@ -70,7 +70,7 @@ covered by texture and are extrapolated. The Windows output is a reference,
 not physical ground truth; a ruler or the printed A3 target is still needed
 for millimetre accuracy.
 
-## Colour-channel misregistration (not yet corrected)
+## Colour-channel misregistration (corrected 2026-12-16)
 
 The three colour components are separate sensor lines. In the baseline PPM,
 component 0 lies below component 1 and component 2 lies above it by the same
@@ -78,6 +78,15 @@ amount. The offset grows smoothly from about 0.5 px at row 300 to about
 14 px at row 4050, plus a roughly constant 0.7 px horizontal offset. This
 causes visible colour fringes on horizontal edges far from the foot. It can be
 measured from a single Linux scan without a Windows reference.
+
+`sv600-geometry.py channels` measures it with phase correlation on 128-px
+patches and fits half the component 0 minus component 2 shift as a cubic in
+the row plus small column terms. On 870 patches from the books4, book-01 and
+A3 sessions, the two outer components move by equal and opposite amounts
+(asymmetry under 0.07 px). The fit leaves 0.11 px RMS in x and 0.28 px in y,
+so it is a device property and ships as the built-in default in `apply`. At
+mid-width the vertical offset is 0.8 px near the foot and 14 px at row 4100.
+book-01 measured alone agrees within the sessions' coverage.
 
 ## Ruler scale anchor (2026-12-15)
 

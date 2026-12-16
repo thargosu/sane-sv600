@@ -85,6 +85,25 @@ def test_phase_shift_sign() -> None:
     assert abs(dx - 5) < 0.2 and abs(dy + 3) < 0.2, (dx, dy)
 
 
+def test_measure_channels_sign() -> None:
+    # Component 0 lies at p + d and component 2 at p - d of component 1, so
+    # apply must sample component 0 at p + d: measure must return +d.
+    rng = np.random.default_rng(3)
+    base = rng.normal(0, 30, (460, 460)).astype(np.float32)
+    middle = base[30:430, 30:430]
+    first = base[30 - 4:430 - 4, 30 - 1:430 - 1]   # c0(p) == c1(p - d), d = (dx 1, dy 4)
+    last = base[30 + 4:430 + 4, 30 + 1:430 + 1]
+    found = geometry.measure_channels(np.stack([first, middle, last], axis=-1))
+    assert len(found) > 0
+    assert np.allclose(np.median(found[:, 2:], axis=0), [1, 4], atol=0.2), found[:, 2:]
+
+
+def test_default_channels_grow_away_from_foot() -> None:
+    u = np.full(2, geometry.DEVICE_WIDTH / 2)
+    _, dy = geometry.channel_offset(geometry.DEFAULT_CHANNELS, u, np.array([300.0, 4100.0]))
+    assert 0 < dy[0] < 2 and 10 < dy[1] < 16, dy
+
+
 if __name__ == "__main__":
     for name, test in sorted(globals().items()):
         if name.startswith("test_"):

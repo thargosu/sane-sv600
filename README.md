@@ -21,7 +21,7 @@ gscan2pdf and other SANE front ends.
 | Full scan: A3 / Auto, 300 dpi, colour | ✅ fixed observed sequence, 5572 × 4429 px |
 | Raw stream → PPM | ✅ in device component order, uncorrected |
 | Geometric correction | ✅ shape within about 0.2 px of ScanSnap; absolute scale about 1 % large until ruler anchoring ships |
-| Colour-channel registration | ⏳ measured (up to ±14 px at the far edge), not yet corrected |
+| Colour-channel registration | ✅ corrected by `apply` (built-in, 0.1/0.3 px RMS); remeasure with `sv600-geometry.py channels` |
 | Illumination / flat-field | ⏳ not started |
 | Other resolutions, modes, cropping | ⏳ not started |
 | SANE backend | ⏳ planned |
@@ -109,7 +109,9 @@ scanner is passed through to a virtual machine.
 tools/sv600-geometry.py apply --input scan.ppm --model model.json --output corrected.ppm
 ```
 
-The PPM keeps the device's colour-component order. No colour, illumination or
+`apply` also realigns the three colour components, which otherwise drift up
+to about 14 px apart towards the far edge. The PPM keeps the device's
+colour-component order. No colour, illumination or
 sharpening is applied yet.
 
 ### 5. Build a geometry model
