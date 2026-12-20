@@ -122,6 +122,19 @@ def test_sharpen_keeps_flat_areas_and_steepens_edges() -> None:
     assert np.array_equal(geometry.sharpen(soft, 0), soft)
 
 
+def test_sampling_maps_match_exact_inverse() -> None:
+    model = geometry.Model(**geometry.SEED_MODEL)
+    width, height = 1200, 900
+    maps = geometry.SamplingMaps(model, geometry.DEFAULT_CHANNELS, width, height)
+    for component, sign in ((0, 1.0), (1, 0.0), (2, -1.0)):
+        u_map, v_map = maps.block(component, 300, 556)
+        y, x = np.mgrid[300:556, 0:width].astype(np.float64)
+        u, v = model.inverse(x, y)
+        dx, dy = geometry.channel_offset(geometry.DEFAULT_CHANNELS, u, v)
+        error = np.hypot(u_map - (u + sign * dx), v_map - (v + sign * dy)).max()
+        assert error < 0.02, (component, error)
+
+
 if __name__ == "__main__":
     for name, test in sorted(globals().items()):
         if name.startswith("test_"):

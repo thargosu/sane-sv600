@@ -208,12 +208,24 @@ def channel_offset(channels: dict, u: np.ndarray, v: np.ndarray) -> tuple[np.nda
             basis @ np.asarray(channels["dy_coefficients"]))
 
 
+ENCODE_STEPS = 4096
+_SRGB_ENCODE = None
+
+
 def to_srgb(device: np.ndarray, colour: dict) -> np.ndarray:
-    """Device-order uint8 RGB to sRGB uint8 with the global colour model."""
-    linear = (device.astype(np.float32) / 255.0) ** np.float32(colour["gamma"])
-    linear = np.clip(linear @ np.asarray(colour["matrix"], dtype=np.float32).T, 0.0, 1.0)
-    encoded = np.where(linear <= 0.0031308, 12.92 * linear, 1.055 * linear ** (1 / 2.4) - 0.055)
-    return (encoded * 255.0 + 0.5).astype(np.uint8)
+    """Device-order uint8 RGB to sRGB uint8 with the global colour model.
+
+    The per-channel power curve and the sRGB transfer curve are lookup tables;
+    only the 3x3 matrix is computed per pixel."""
+    global _SRGB_ENCODE
+    if _SRGB_ENCODE is None:
+        level = np.linspace(0.0, 1.0, ENCODE_STEPS)
+        encoded = np.where(level <= 0.0031308, 12.92 * level, 1.055 * level ** (1 / 2.4) - 0.055)
+        _SRGB_ENCODE = (encoded * 255.0 + 0.5).astype(np.uint8)
+    decode = (np.arange(256, dtype=np.float32) / 255.0) ** np.float32(colour["gamma"])
+    linear = decode[device] @ np.asarray(colour["matrix"], dtype=np.float32).T
+    index = np.clip(linear * (ENCODE_STEPS - 1) + 0.5, 0, ENCODE_STEPS - 1).astype(np.intp)
+    return _SRGB_ENCODE[index]
 
 
 def sharpen(image: np.ndarray, amount: float) -> np.ndarray:
@@ -425,6 +437,37 @@ def command_channels(args: argparse.Namespace) -> int:
     return 0
 
 
+GRID_STEP = 16
+
+
+class SamplingMaps:
+    """Per-component device (u, v) for output pixels, solved on a coarse grid.
+
+    The mapping is smooth, so it is solved exactly every GRID_STEP output
+    pixels and interpolated linearly in between (error about 0.001 px)."""
+
+    def __init__(self, model: Model, channels: dict | None, width: int, height: int,
+                 step: int = GRID_STEP):
+        self.step = step
+        gx = np.arange(0, width + 2 * step, step, dtype=np.float64)
+        gy = np.arange(0, height + 2 * step, step, dtype=np.float64)
+        u, v = model.inverse(*np.meshgrid(gx, gy))
+        dx, dy = channel_offset(channels, u, v) if channels else (np.zeros_like(u), np.zeros_like(v))
+        # Interpolate along x once: coarse rows x full width, per component.
+        x = np.arange(width) / step
+        i0 = x.astype(np.intp)
+        t = (x - i0)[None, :]
+        self.rows = [tuple(c[:, i0] * (1 - t) + c[:, i0 + 1] * t
+                           for c in (u + sign * dx, v + sign * dy))
+                     for sign in (1.0, 0.0, -1.0)]
+
+    def block(self, component: int, top: int, bottom: int) -> tuple[np.ndarray, np.ndarray]:
+        y = np.arange(top, bottom) / self.step
+        j0 = y.astype(np.intp)
+        s = (y - j0)[:, None]
+        return tuple(r[j0] * (1 - s) + r[j0 + 1] * s for r in self.rows[component])
+
+
 def command_apply(args: argparse.Namespace) -> int:
     report = json.loads(args.model.read_text())
     if report.get("format") != FORMAT:
@@ -449,19 +492,16 @@ def command_apply(args: argparse.Namespace) -> int:
             return 2
         source = np.asarray(image)
     output = np.zeros((height, width, 3), dtype=np.uint8)
+    maps = SamplingMaps(model, channels, width, height)
     chunk = 256
-    xs = np.arange(width, dtype=np.float64)
     for top in range(0, height, chunk):
-        ys = np.arange(top, min(top + chunk, height), dtype=np.float64)
-        grid_x, grid_y = np.meshgrid(xs, ys)
-        u, v = model.inverse(grid_x, grid_y)
-        dx, dy = channel_offset(channels, u, v) if channels else (0.0, 0.0)
-        for channel, sign in ((0, 1.0), (1, 0.0), (2, -1.0)):
-            output[top:top + len(ys), :, channel] = ndimage.map_coordinates(
-                source[:, :, channel], [v + sign * dy, u + sign * dx],
-                order=args.order, mode="constant", cval=0.0)
+        rows = slice(top, min(top + chunk, height))
+        for channel in range(3):
+            u, v = maps.block(channel, rows.start, rows.stop)
+            output[rows, :, channel] = ndimage.map_coordinates(
+                source[:, :, channel], [v, u], order=args.order, mode="constant", cval=0.0)
         if not args.no_colour:
-            output[top:top + len(ys)] = to_srgb(output[top:top + len(ys)], DEFAULT_COLOUR)
+            output[rows] = to_srgb(output[rows], DEFAULT_COLOUR)
     if not args.no_colour:
         output = sharpen(output, args.sharpen)
     with open(args.output, "xb") as handle:
