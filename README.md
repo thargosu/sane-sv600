@@ -84,7 +84,9 @@ script. It scans straight away (`-w` waits for **START** instead), then
 acquires, converts and corrects the
 geometry. It then finds the document on the black mat, straightens and crops
 it, and turns it upright when Tesseract is installed and recognises the text.
-It writes a 300-dpi image and deletes the intermediate files:
+It writes a 300-dpi image and deletes the intermediate files. If no document
+is found, it writes the whole bed instead. If any step fails, it keeps the
+intermediate files, including the raw scan, and prints where they are:
 
 ```sh
 scripts/sv600-scan.sh                  # ./scan-YYYYmmdd-HHMMSS.png
@@ -123,15 +125,16 @@ scanner is passed through to a virtual machine.
 ./build/sv600-raw-to-ppm --input scan.raw --output scan.ppm \
     --width 5572 --height 4429 --drop-trailing-rows 8
 
-# Apply a geometry model (see below) → corrected PPM
-tools/sv600-geometry.py apply --input scan.ppm --model model.json --output corrected.ppm
+# Apply a geometry model (see below) → corrected 300-dpi PNG, JPEG, TIFF or PPM
+tools/sv600-geometry.py apply --input scan.ppm --model model.json --output corrected.png
 ```
 
 `apply` also realigns the three colour components, which otherwise drift up
 to about 14 px apart towards the far edge, and converts the device values to
 sRGB with a tone curve and colour matrix fitted to ScanSnap's output
-(`--no-colour` keeps the raw values). No illumination or
-sharpening is applied yet.
+(`--no-colour` keeps the raw values). It then sharpens lightly (`--sharpen`,
+0 = off, 1 = as much as ScanSnap). No illumination correction is applied
+yet.
 
 ### 5. Build a geometry model
 

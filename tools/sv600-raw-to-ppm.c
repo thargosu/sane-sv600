@@ -58,32 +58,27 @@ usage(const char *program)
         "existing output.\n", stderr);
 }
 
-static int
-parse_positive(const char *text, uint64_t *value)
-{
-  char *end = NULL;
-  unsigned long long parsed;
-
-  errno = 0;
-  parsed = strtoull(text, &end, 10);
-  if (errno || !end || *end || parsed == 0)
-    return 0;
-  *value = parsed;
-  return 1;
-}
-
+/* Plain decimal digits only: strtoull alone would accept "-1" and " 5". */
 static int
 parse_nonnegative(const char *text, uint64_t *value)
 {
   char *end = NULL;
   unsigned long long parsed;
 
+  if (text[0] < '0' || text[0] > '9')
+    return 0;
   errno = 0;
   parsed = strtoull(text, &end, 10);
   if (errno || !end || *end)
     return 0;
   *value = parsed;
   return 1;
+}
+
+static int
+parse_positive(const char *text, uint64_t *value)
+{
+  return parse_nonnegative(text, value) && *value != 0;
 }
 
 static int
@@ -165,8 +160,9 @@ main(int argc, char **argv)
     usage(argv[0]);
     return 2;
   }
-  if (width > UINT64_MAX / 3 || height > UINT64_MAX / (width * 3)
-      || dropped_rows > UINT64_MAX - height) {
+  if (width > UINT64_MAX / 3 || dropped_rows > UINT64_MAX - height
+      || height + dropped_rows > UINT64_MAX / (width * 3)
+      || (height + dropped_rows) * width * 3 > (uint64_t)INT64_MAX) {
     fputs("requested dimensions overflow\n", stderr);
     return 2;
   }
@@ -213,8 +209,11 @@ main(int argc, char **argv)
       goto io_error;
     remaining -= (size_t)received;
   }
-  if (close(input_fd) != 0 || close(output_fd) != 0) {
-    fprintf(stderr, "I/O error while closing output: %s\n", strerror(errno));
+  (void)close(input_fd);
+  if (close(output_fd) != 0) {
+    fprintf(stderr, "I/O error while closing %s: %s; output removed\n",
+            output_path, strerror(errno));
+    (void)unlink(output_path);
     return 1;
   }
   printf("Wrote %s: %" PRIu64 " device-order RGB bytes, %" PRIu64
@@ -222,11 +221,10 @@ main(int argc, char **argv)
   return 0;
 
 io_error:
-  fprintf(stderr, "I/O error; partial output retained at %s: %s\n", output_path,
-          strerror(errno));
-  if (input_fd >= 0)
-    close(input_fd);
-  if (output_fd >= 0)
-    close(output_fd);
+  fprintf(stderr, "I/O error writing %s: %s; partial output removed\n",
+          output_path, strerror(errno));
+  close(input_fd);
+  close(output_fd);
+  (void)unlink(output_path);
   return 1;
 }

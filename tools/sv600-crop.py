@@ -205,13 +205,18 @@ def upright_rotation(page: np.ndarray, minimum_confidence: float) -> int:
     return rotate if confidence >= minimum_confidence else 0
 
 
-def load_colour(amount: float):
-    """The final colour and sharpening step from sv600-geometry.py next to this file."""
+# Distinct from a crash (1) and a refused overwrite (2), so callers can fall
+# back to the whole bed only when the mat really is empty.
+EXIT_NO_DOCUMENT = 3
+
+
+def load_geometry():
+    """sv600-geometry.py next to this file: colour, sharpening and safe writes."""
     path = pathlib.Path(__file__).resolve().with_name("sv600-geometry.py")
     spec = importlib.util.spec_from_file_location("sv600_geometry", path)
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
-    return lambda page: module.finish(page, module.DEFAULT_SHARPEN if amount is None else amount)
+    return module
 
 
 def output_paths(output: pathlib.Path, count: int) -> list[pathlib.Path]:
@@ -238,13 +243,18 @@ def main() -> int:
     parser.add_argument("--orient-confidence", type=float, default=2.0)
     args = parser.parse_args()
 
-    convert = load_colour(args.sharpen) if args.to_srgb else None
+    geometry = load_geometry()
+    amount = geometry.DEFAULT_SHARPEN if args.sharpen is None else args.sharpen
+    for path in output_paths(args.output, 2 if args.multi else 1):
+        if path.suffix.lower() not in geometry.IMAGE_FORMATS:
+            print(f"{path}: use a .png, .jpg, .tif or .ppm name", file=sys.stderr)
+            return 2
     with Image.open(args.input) as source:
         image = np.asarray(source.convert("RGB"))
     regions = find_regions(image, args.multi, args.minimum_area_cm2, args.threshold)
     if not regions:
         print("No document found on the mat", file=sys.stderr)
-        return 1
+        return EXIT_NO_DOCUMENT
     paths = output_paths(args.output, len(regions))
     for path in paths:
         if path.exists():
@@ -256,19 +266,22 @@ def main() -> int:
         centre, width, height, angle = min_area_rectangle(region)
         centre, width, height = tighten(image, centre, width, height, angle, threshold)
         margin = 2 * args.margin_mm * PX_PER_MM
-        width, height, paper = snap(width + margin, height + margin, args.snap_tolerance)
+        # A negative margin may shrink the crop, but not below 1 mm.
+        width, height = max(width + margin, PX_PER_MM), max(height + margin, PX_PER_MM)
+        width, height, paper = snap(width, height, args.snap_tolerance)
         page = extract(image, centre, width, height, angle)
-        if convert:
-            page = convert(page)
+        if args.to_srgb:
+            page = geometry.finish(page, amount)
         turn = 0 if args.no_orient else upright_rotation(page, args.orient_confidence)
         if turn:
             page = np.rot90(page, k=-turn // 90)
             if turn in (90, 270):
                 width, height = height, width
-        with open(path, "xb") as handle:
-            Image.fromarray(page).save(handle, format=Image.registered_extensions().get(
-                path.suffix.lower(), "PPM"), dpi=(300, 300), **({"quality": 95} if path.suffix.lower() in (".jpg", ".jpeg") else {}))
-        path.chmod(0o600)
+        try:
+            geometry.save_image(path, np.ascontiguousarray(page))
+        except FileExistsError as error:
+            print(error, file=sys.stderr)
+            return 2
         print(f"Wrote {path}: {width / PX_PER_MM:.0f} x {height / PX_PER_MM:.0f} mm"
               f"{f' ({paper})' if paper else ''}, deskewed {np.degrees(angle):+.2f} deg"
               f"{f', turned {turn} deg' if turn else ''}")

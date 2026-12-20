@@ -60,7 +60,7 @@ above it by the same amount, growing to about 11 px far from the foot.  The
 offset is a property of the device, not of a session, so a built-in default
 is used.  ``channels`` measures it again from any textured baseline PPM.
 
-``apply`` writes a new corrected PPM from a baseline PPM and a model, and
+``apply`` writes a new corrected image (PPM, PNG, JPEG or TIFF) from a baseline PPM and a model, and
 registers components 0 and 2 onto component 1.  By default it then converts
 the device values to sRGB with a global tone curve and 3x3 matrix fitted to
 ScanSnap's output (see DEFAULT_COLOUR) and sharpens the brightness with a
@@ -72,8 +72,10 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import pathlib
 import sys
+import tempfile
 
 try:
     import numpy as np
@@ -243,6 +245,39 @@ def finish(device: np.ndarray, amount: float = DEFAULT_SHARPEN) -> np.ndarray:
     return sharpen(to_srgb(device, DEFAULT_COLOUR), amount)
 
 
+def write_new(path: pathlib.Path, write) -> None:
+    """Create path with write(handle), never replacing or half-writing a file.
+
+    The data goes to a private (0600) temporary file in the same directory,
+    which is then hard-linked to path; the link fails with FileExistsError if
+    path appeared meanwhile.  Raises FileExistsError if path exists."""
+    path = pathlib.Path(path)
+    if path.exists():
+        raise FileExistsError(f"refusing to overwrite {path}")
+    fd, temporary = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.", suffix=".part")
+    try:
+        with os.fdopen(fd, "wb") as handle:
+            write(handle)
+        os.link(temporary, path)
+    finally:
+        os.unlink(temporary)
+
+
+IMAGE_FORMATS = {".png": "PNG", ".jpg": "JPEG", ".jpeg": "JPEG", ".tif": "TIFF", ".tiff": "TIFF",
+                 ".ppm": "PPM"}
+
+
+def save_image(path: pathlib.Path, image: np.ndarray, dpi: int = 300) -> None:
+    """Write a new 8-bit RGB image; the format follows the suffix (PNG, JPEG, TIFF, PPM)."""
+    form = IMAGE_FORMATS.get(pathlib.Path(path).suffix.lower())
+    if form is None:
+        raise ValueError(f"{path}: use a .png, .jpg, .tif or .ppm name")
+    options = {"quality": 95} if form == "JPEG" else {}
+    if form != "PPM":
+        options["dpi"] = (dpi, dpi)
+    write_new(path, lambda handle: Image.fromarray(image).save(handle, format=form, **options))
+
+
 def load_gray(path: pathlib.Path, rotation: int = 0) -> np.ndarray:
     with Image.open(path) as image:
         image = image.convert("L")
@@ -303,10 +338,11 @@ def correspond(linux: np.ndarray, reference: np.ndarray, model: Model, step: int
     return np.asarray(found, dtype=np.float64).reshape(-1, 5)
 
 
-def robust_fit(matches: np.ndarray, rounds: int = 4, cutoff: float = 3.0) -> tuple[Model, np.ndarray]:
+def robust_fit(matches: np.ndarray, x_degree: int, y_degree: int,
+               rounds: int = 4, cutoff: float = 3.0) -> tuple[Model, np.ndarray]:
     keep = np.ones(len(matches), dtype=bool)
     for _ in range(rounds):
-        model = Model.fit(*matches[keep, :4].T)
+        model = Model.fit(*matches[keep, :4].T, x_degree=x_degree, y_degree=y_degree)
         x, y = model.forward(matches[:, 0], matches[:, 1])
         error = np.hypot(x - matches[:, 2], y - matches[:, 3])
         scale = 1.4826 * float(np.median(error[keep]))
@@ -351,10 +387,11 @@ def command_fit(args: argparse.Namespace) -> int:
     for _ in range(3):
         matches = correspond(linux, reference, model, step=args.step, half=args.half,
                              minimum_confidence=args.minimum_confidence)
-        if len(matches) < 8 * (X_DEGREE + 1):
+        if len(matches) < 8 * (seed.x_degree + 1):
             print(f"Only {len(matches)} fine matches; need more texture", file=sys.stderr)
             return 1
-        model, keep = robust_fit(matches)
+        # The seed's polynomial degrees carry through to the new model.
+        model, keep = robust_fit(matches, seed.x_degree, seed.y_degree)
 
     x, y = model.forward(matches[:, 0], matches[:, 1])
     rx, ry = (x - matches[:, 2])[keep], (y - matches[:, 3])[keep]
@@ -380,7 +417,7 @@ def command_fit(args: argparse.Namespace) -> int:
             "covered_columns": [float(inliers[:, 0].min()), float(inliers[:, 0].max())],
         },
     }
-    args.model.write_text(json.dumps(report, indent=1) + "\n")
+    write_new(args.model, lambda handle: handle.write((json.dumps(report, indent=1) + "\n").encode()))
     fit = report["fit"]
     print(f"Model written to {args.model}: {fit['inliers']}/{fit['matches']} inliers, "
           f"RMS {fit['rms_x_px']:.2f}/{fit['rms_y_px']:.2f} px, rows "
@@ -430,7 +467,7 @@ def command_channels(args: argparse.Namespace) -> int:
             keep = np.abs(error) < max(3 * 1.4826 * float(np.median(np.abs(error[keep]))), 0.3)
         report[f"{name}_coefficients"] = coefficients.tolist()
         report[f"rms_{name}_px"] = float(np.sqrt(np.mean(error[keep] ** 2)))
-    args.output.write_text(json.dumps(report, indent=1) + "\n")
+    write_new(args.output, lambda handle: handle.write((json.dumps(report, indent=1) + "\n").encode()))
     far = channel_offset(report, np.array([DEVICE_WIDTH / 2]), np.array([DEVICE_HEIGHT - 300.0]))
     print(f"Wrote {args.output}: {len(found)} patches, RMS {report['rms_dx_px']:.2f}/"
           f"{report['rms_dy_px']:.2f} px, far-edge offset {far[0][0]:+.1f}/{far[1][0]:+.1f} px")
@@ -476,6 +513,9 @@ def command_apply(args: argparse.Namespace) -> int:
     if args.output.exists():
         print(f"Refusing to overwrite {args.output}", file=sys.stderr)
         return 2
+    if args.output.suffix.lower() not in IMAGE_FORMATS:
+        print(f"{args.output}: use a .png, .jpg, .tif or .ppm name", file=sys.stderr)
+        return 2
     model = Model(report["x_coefficients"], report["y_coefficients"])
     width, height = report["output_frame"]
     channels = None
@@ -504,10 +544,7 @@ def command_apply(args: argparse.Namespace) -> int:
             output[rows] = to_srgb(output[rows], DEFAULT_COLOUR)
     if not args.no_colour:
         output = sharpen(output, args.sharpen)
-    with open(args.output, "xb") as handle:
-        handle.write(f"P6\n{width} {height}\n255\n".encode("ascii"))
-        handle.write(output.tobytes())
-    args.output.chmod(0o600)
+    save_image(args.output, output)
     print(f"Wrote {args.output}: {width}x{height} geometrically corrected"
           f"{', colour-registered' if channels else ''}"
           f"{', device values' if args.no_colour else ', sRGB'}")
@@ -540,7 +577,8 @@ def main() -> int:
     apply = commands.add_parser("apply", help="write a corrected PPM using a model")
     apply.add_argument("--input", type=pathlib.Path, required=True, help="5572x4429 baseline PPM")
     apply.add_argument("--model", type=pathlib.Path, required=True)
-    apply.add_argument("--output", type=pathlib.Path, required=True, help="new PPM path")
+    apply.add_argument("--output", type=pathlib.Path, required=True,
+                       help="new .ppm, .png, .jpg or .tif path (300 dpi)")
     apply.add_argument("--order", type=int, choices=[1, 3], default=1, help="interpolation order")
     apply.add_argument("--channels", type=pathlib.Path,
                        help="colour registration from the channels command (default: built-in)")
@@ -553,7 +591,11 @@ def main() -> int:
     apply.set_defaults(handler=command_apply)
 
     args = parser.parse_args()
-    return args.handler(args)
+    try:
+        return args.handler(args)
+    except FileExistsError as error:
+        print(error, file=sys.stderr)
+        return 2
 
 
 if __name__ == "__main__":

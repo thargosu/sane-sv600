@@ -102,5 +102,8 @@ if(BUILD_TESTING)
       COMMAND Python3::Interpreter ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_sv600_geometry.py)
     add_test(NAME sv600_crop
       COMMAND Python3::Interpreter ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_sv600_crop.py)
+    add_test(NAME sv600_scan
+      COMMAND Python3::Interpreter ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_sv600_scan.py
+              $<TARGET_FILE_DIR:sv600-raw-to-ppm>)
   endif()
 endif()

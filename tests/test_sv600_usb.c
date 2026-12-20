@@ -40,6 +40,8 @@
 #include "sv600/vpd.h"
 #include "sv600/scan_plan.h"
 
+/* The checks below are the tests: keep them in release builds too. */
+#undef NDEBUG
 #include <assert.h>
 #include <stddef.h>
 #include <string.h>

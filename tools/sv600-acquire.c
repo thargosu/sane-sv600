@@ -286,6 +286,7 @@ read_image_block(libusb_device_handle *handle, int output_fd,
   uint8_t status_frame[SV600_STATUS_FRAME_SIZE];
   uint8_t *buffer;
   int transferred = 0;
+  int write_errno = 0;
   int status;
 
   if (!block_bytes || !transport_status)
@@ -309,18 +310,25 @@ read_image_block(libusb_device_handle *handle, int output_fd,
             libusb_error_name(status), transferred);
   if (status == LIBUSB_SUCCESS && transferred > 0
       && write_all(output_fd, buffer, (size_t)transferred) != 0)
-    status = LIBUSB_ERROR_IO;
-  if (status == LIBUSB_SUCCESS)
+    write_errno = errno;
+  if (status == LIBUSB_SUCCESS && !write_errno) {
     *bytes_written += (size_t)transferred;
-  if (status == LIBUSB_SUCCESS)
     *block_bytes = (size_t)transferred;
-  if (status == LIBUSB_SUCCESS)
+  }
+  /* Collect the completion status even when the disk write failed, so no
+   * stale reply is left queued on the bulk-in endpoint. */
+  if (status == LIBUSB_SUCCESS) {
     status = transfer_exact(handle, SV600_BULK_IN_ENDPOINT, status_frame,
                             sizeof(status_frame));
-  if (status != LIBUSB_SUCCESS && *block_bytes)
-    fprintf(stderr, "READ(10) completion-status transfer failed: %s\n",
-            libusb_error_name(status));
+    if (status != LIBUSB_SUCCESS)
+      fprintf(stderr, "READ(10) completion-status transfer failed: %s\n",
+              libusb_error_name(status));
+  }
   free(buffer);
+  if (write_errno) {
+    fprintf(stderr, "Cannot write image data: %s\n", strerror(write_errno));
+    return LIBUSB_ERROR_IO;
+  }
   if (status != LIBUSB_SUCCESS)
     return status;
   *transport_status = status_frame[SV600_STATUS_OFFSET];
@@ -396,10 +404,8 @@ acquire(libusb_device_handle *handle, int output_fd, const char *output_path,
 
   if (wait_start) {
     status = wait_for_start(handle);
-    if (status != LIBUSB_SUCCESS) {
-      close(output_fd);
+    if (status != LIBUSB_SUCCESS)
       return status;
-    }
   }
   puts("Scanning...");
   fflush(stdout);
@@ -480,10 +486,8 @@ acquire(libusb_device_handle *handle, int output_fd, const char *output_path,
     status = read_terminal_sense(handle);
   if (status == LIBUSB_SUCCESS)
     status = read_pixel_size(handle, &width, &height);
-  if (close(output_fd) != 0 && status == LIBUSB_SUCCESS)
-    status = LIBUSB_ERROR_IO;
   if (status == LIBUSB_SUCCESS)
-    printf("Saved %zu raw bytes to %s; scanner metadata: %ux%u pixels.\n",
+    printf("Read %zu raw bytes for %s; scanner metadata: %ux%u pixels.\n",
            total_bytes, output_path, width, height);
   else
     fprintf(stderr, "Acquisition stopped after %zu raw bytes%s%s.\n", total_bytes,
@@ -530,9 +534,8 @@ main(int argc, char **argv)
   }
   status = libusb_init(&context);
   if (status != LIBUSB_SUCCESS) {
-    close(output_fd);
-    remove_if_empty(output_path);
-    return 1;
+    context = NULL;
+    goto out;
   }
   scanner = find_scanner(context);
   if (!scanner) {
@@ -547,8 +550,6 @@ main(int argc, char **argv)
   }
   if (status == LIBUSB_SUCCESS)
     status = acquire(handle, output_fd, output_path, wait_start);
-  else
-    close(output_fd);
 
 out:
   if (claimed)
@@ -559,6 +560,11 @@ out:
     libusb_unref_device(scanner);
   if (context)
     libusb_exit(context);
+  /* main owns the output descriptor; a failed close may mean lost data. */
+  if (close(output_fd) != 0 && status == LIBUSB_SUCCESS) {
+    fprintf(stderr, "Cannot write %s: %s\n", output_path, strerror(errno));
+    status = LIBUSB_ERROR_IO;
+  }
   if (status != LIBUSB_SUCCESS) {
     remove_if_empty(output_path);
     fprintf(stderr, "sv600-acquire failed: %s\n", libusb_error_name(status));

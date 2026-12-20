@@ -36,7 +36,7 @@
 #
 # One-shot scan: acquire (straight away, or after START with -w), convert, correct geometry, find
 # the document on the mat, straighten and crop it, and write a PNG/JPEG/TIFF.
-# Intermediate files are removed on success.
+# Intermediate files are removed on success and kept on failure.
 #
 #   scripts/sv600-scan.sh                 # ./scan-YYYYmmdd-HHMMSS.png
 #   scripts/sv600-scan.sh letter.jpg      # ./letter.jpg
@@ -48,6 +48,7 @@
 #   scripts/sv600-scan.sh -w page.png     # wait for the START button first
 #
 # Environment: SV600_MODEL (geometry model JSON), SV600_BUILD (build dir).
+# If no document is found on the mat, the whole bed is written instead.
 
 set -euo pipefail
 
@@ -84,17 +85,33 @@ case ${output,,} in
     *) output=$output.png ;;
 esac
 base=${output%.*}
+ext=${output##*.}
 
 for tool in sv600-acquire sv600-raw-to-ppm; do
     [ -x "$build/$tool" ] || { echo "missing $build/$tool; run: cmake --build build" >&2; exit 1; }
 done
 [ -r "$model" ] || { echo "geometry model not found: $model (set SV600_MODEL or -m)" >&2; exit 1; }
-command -v magick >/dev/null || { echo "ImageMagick 'magick' is required" >&2; exit 1; }
-[ ! -e "$output" ] || { echo "refusing to overwrite $output" >&2; exit 1; }
+
+# Check every name this run may write before scanning; the tools also refuse
+# to overwrite at write time, should a file appear meanwhile.
+targets=("$output")
+[ "$crop" != multi ] || targets+=("$base"-[0-9][0-9]."$ext")
+[ "$keep" = 0 ] || targets+=("$base.raw" "$base.ppm")
+for target in "${targets[@]}"; do
+    [ ! -e "$target" ] || { echo "refusing to overwrite $target" >&2; exit 1; }
+done
 
 umask 077
 work=$(mktemp -d "${TMPDIR:-/tmp}/sv600-scan.XXXXXX")
-trap 'rm -rf "$work"' EXIT
+# On failure the work files are kept, so a scan is never lost to a later step.
+cleanup() {
+    if [ "$1" = 0 ]; then
+        rm -rf "$work"
+    else
+        echo "intermediate files kept in $work" >&2
+    fi
+}
+trap 'cleanup $?' EXIT
 
 [ ${#wait_start[@]} -eq 0 ] || echo "Press START on the scanner..."
 "$build/sv600-acquire" --execute "${wait_start[@]}" --output "$work/scan.raw"
@@ -103,8 +120,7 @@ echo "Converting..."
     --width 5572 --height 4429 --drop-trailing-rows 8 >/dev/null
 full_bed() {
     "$here/tools/sv600-geometry.py" apply --input "$work/scan.ppm" \
-        --model "$model" --output "$work/srgb.ppm" "${sharpen[@]}" >/dev/null
-    magick "$work/srgb.ppm" -density 300 -units PixelsPerInch "$output"
+        --model "$model" --output "$output" "${sharpen[@]}" >/dev/null
 }
 
 echo "Correcting geometry..."
@@ -118,15 +134,25 @@ else
     echo "Cropping..."
     multi=()
     [ "$crop" = multi ] && multi=(--multi)
-    if ! "$here/tools/sv600-crop.py" --to-srgb "${sharpen[@]}" --input "$work/corrected.ppm" --output "$output" "${multi[@]}"; then
-        echo "Cropping failed; writing the whole bed instead" >&2
-        [ ! -e "$output" ] || { echo "refusing to overwrite $output" >&2; exit 1; }
-        full_bed
-    fi
+    status=0
+    "$here/tools/sv600-crop.py" --to-srgb "${sharpen[@]}" --input "$work/corrected.ppm" \
+        --output "$output" "${multi[@]}" || status=$?
+    case $status in
+        0) ;;
+        3) echo "No document found; writing the whole bed instead" >&2
+           full_bed ;;
+        *) echo "Cropping failed (exit $status)" >&2
+           exit "$status" ;;
+    esac
 fi
 
 if [ "$keep" = 1 ]; then
-    mv -n "$work/scan.raw" "$base.raw"
-    mv -n "$work/scan.ppm" "$base.ppm"
+    # mv -n would skip silently; fail instead, which keeps the work files.
+    for kept in raw ppm; do
+        if [ -e "$base.$kept" ] || ! mv "$work/scan.$kept" "$base.$kept"; then
+            echo "cannot keep $base.$kept" >&2
+            exit 1
+        fi
+    done
 fi
 [ "$crop" != none ] || echo "Wrote $output"
