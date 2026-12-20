@@ -80,7 +80,8 @@ rule covering every Fujitsu device.
 ### 3. Scan
 
 The quick way, once you have a geometry model (step 5), is the one-shot
-script. It waits for **START**, then acquires, converts and corrects the
+script. It scans straight away (`-w` waits for **START** instead), then
+acquires, converts and corrects the
 geometry. It then finds the document on the black mat, straightens and crops
 it, and turns it upright when Tesseract is installed and recognises the text.
 It writes a 300-dpi image and deletes the intermediate files:
@@ -104,12 +105,14 @@ on a `-F` scan.
 The steps it runs are:
 
 ```sh
-./build/sv600-acquire --execute --output scan.raw
+./build/sv600-acquire --execute --output scan.raw               # scan now
+./build/sv600-acquire --execute --wait-start --output scan.raw  # after START
 ```
 
-The tool waits for you to press **START** on the scanner. It then runs one
-A3 / Auto 300-dpi colour scan and writes the raw scan-engine stream to a new
-file with mode 0600. It never sends STOP, power, reset or firmware commands;
+The tool runs one A3 / Auto 300-dpi colour scan, straight away or, with
+`--wait-start`, once you press **START** on the scanner. Either way it sends
+the same command sequence captured from Windows. It writes the raw
+scan-engine stream to a new file with mode 0600. It never sends STOP, power, reset or firmware commands;
 use the physical STOP button to end a scan early. Don't run it while the
 scanner is passed through to a virtual machine.
 
@@ -162,7 +165,7 @@ more units.
 | `sv600-inquiry --execute` | read-only | Standard INQUIRY |
 | `sv600-vpd --execute` | read-only | Vendor capability page `0xf0` |
 | `sv600-status --execute [--watch]` | read-only | Hardware status, START button |
-| `sv600-acquire --execute --output PATH` | **scans** | One full scan to a raw file (`--dry-run` does no I/O) |
+| `sv600-acquire --execute [--wait-start] --output PATH` | **scans** | One full scan to a raw file (`--dry-run` does no I/O) |
 | `sv600-raw-inspect` | no | Raw stream framing report, no pixels printed |
 | `sv600-raw-to-ppm` | no | Raw stream → uncorrected PPM |
 | `tools/sv600-geometry.py fit/apply` | no | Fit and apply geometric correction |

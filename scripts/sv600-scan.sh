@@ -34,7 +34,7 @@
 # version of it, but you are not obliged to do so.  If you do not wish
 # to do so, delete this exception statement from your version.
 #
-# One-shot scan: wait for START, acquire, convert, correct geometry, find
+# One-shot scan: acquire (straight away, or after START with -w), convert, correct geometry, find
 # the document on the mat, straighten and crop it, and write a PNG/JPEG/TIFF.
 # Intermediate files are removed on success.
 #
@@ -45,6 +45,7 @@
 #   scripts/sv600-scan.sh -k page.png     # also keep page.raw and page.ppm
 #
 #   scripts/sv600-scan.sh -s 1 page.png   # sharpen like ScanSnap (0 = off)
+#   scripts/sv600-scan.sh -w page.png     # wait for the START button first
 #
 # Environment: SV600_MODEL (geometry model JSON), SV600_BUILD (build dir).
 
@@ -56,15 +57,17 @@ model=${SV600_MODEL:-$here/captures/geometry-model-v1.json}
 keep=0
 crop=single
 sharpen=()
+wait_start=()
 
 usage() {
-    echo "usage: ${0##*/} [-k] [-F|-M] [-s sharpen] [-m model.json] [output.png|.jpg|.tif]" >&2
+    echo "usage: ${0##*/} [-k] [-w] [-F|-M] [-s sharpen] [-m model.json] [output.png|.jpg|.tif]" >&2
     exit 2
 }
 
-while getopts kFMs:m:h opt; do
+while getopts kwFMs:m:h opt; do
     case $opt in
         k) keep=1 ;;
+        w) wait_start=(--wait-start) ;;
         F) crop=none ;;
         M) crop=multi ;;
         s) sharpen=(--sharpen "$OPTARG") ;;
@@ -93,8 +96,8 @@ umask 077
 work=$(mktemp -d "${TMPDIR:-/tmp}/sv600-scan.XXXXXX")
 trap 'rm -rf "$work"' EXIT
 
-echo "Press START on the scanner..."
-"$build/sv600-acquire" --execute --output "$work/scan.raw"
+[ ${#wait_start[@]} -eq 0 ] || echo "Press START on the scanner..."
+"$build/sv600-acquire" --execute "${wait_start[@]}" --output "$work/scan.raw"
 echo "Converting..."
 "$build/sv600-raw-to-ppm" --input "$work/scan.raw" --output "$work/scan.ppm" \
     --width 5572 --height 4429 --drop-trailing-rows 8 >/dev/null

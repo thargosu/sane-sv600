@@ -58,10 +58,11 @@
 static void
 usage(const char *program)
 {
-  fprintf(stderr, "Usage: %s --dry-run\n       %s --execute --output PATH\n",
+  fprintf(stderr, "Usage: %s --dry-run\n       %s --execute [--wait-start] --output PATH\n",
           program, program);
-  fputs("\n--dry-run performs no USB I/O. --execute waits for the physical START "
-        "button, then runs one observed A3/Auto 300-dpi acquisition. It never "
+  fputs("\n--dry-run performs no USB I/O. --execute runs one observed A3/Auto "
+        "300-dpi acquisition straight away; with --wait-start it first waits "
+        "for the physical START button. It never "
         "sends STOP, power, reset, or firmware commands. The physical STOP button "
         "ends the image-read loop. PATH must not already exist; raw, unprocessed "
         "bytes are written with mode 0600.\n", stderr);
@@ -382,19 +383,26 @@ remove_if_empty(const char *path)
 }
 
 static int
-acquire(libusb_device_handle *handle, int output_fd, const char *output_path)
+acquire(libusb_device_handle *handle, int output_fd, const char *output_path,
+        int wait_start)
 {
   struct sv600_scan_plan plan;
   size_t total_bytes = 0;
   unsigned int read_index;
   int terminal_seen = 0;
-  int status;
+  int status = LIBUSB_SUCCESS;
   uint32_t width = 0;
   uint32_t height = 0;
 
-  status = wait_for_start(handle);
-  if (status != LIBUSB_SUCCESS)
-    return status;
+  if (wait_start) {
+    status = wait_for_start(handle);
+    if (status != LIBUSB_SUCCESS) {
+      close(output_fd);
+      return status;
+    }
+  }
+  puts("Scanning...");
+  fflush(stdout);
   if (!sv600_build_a3_300_scan_plan(&plan))
     status = LIBUSB_ERROR_OTHER;
   for (read_index = 0; status == LIBUSB_SUCCESS && read_index < plan.step_count;
@@ -493,11 +501,18 @@ main(int argc, char **argv)
   libusb_device *scanner = NULL;
   libusb_device_handle *handle = NULL;
   int claimed = 0;
+  int wait_start = 0;
   int status;
 
   if (argc == 2 && strcmp(argv[1], "--dry-run") == 0) {
     puts("Dry run: no USB device is opened. Review the plan with sv600-scan-plan.");
     return 0;
+  }
+  if (argc == 5 && strcmp(argv[2], "--wait-start") == 0) {
+    wait_start = 1;
+    argv[2] = argv[3];
+    argv[3] = argv[4];
+    argc = 4;
   }
   if (argc != 4 || strcmp(argv[1], "--execute") != 0
       || strcmp(argv[2], "--output") != 0 || argv[3][0] == '\0') {
@@ -531,7 +546,7 @@ main(int argc, char **argv)
     claimed = status == LIBUSB_SUCCESS;
   }
   if (status == LIBUSB_SUCCESS)
-    status = acquire(handle, output_fd, output_path);
+    status = acquire(handle, output_fd, output_path, wait_start);
   else
     close(output_fd);
 
