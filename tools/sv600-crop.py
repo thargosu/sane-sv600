@@ -81,13 +81,18 @@ PAPER_MM = {
 }
 
 
+def mat_threshold(image: np.ndarray) -> float:
+    small = ndimage.gaussian_filter(image[::REDUCE, ::REDUCE].max(axis=-1).astype(np.float32), 1.0)
+    return float(np.percentile(small, 1)) + 12
+
+
 def find_regions(image: np.ndarray, multi: bool, minimum_area_cm2: float,
                  threshold: float | None = None) -> list[np.ndarray]:
     """Return boolean masks (at 1/REDUCE scale) of document regions."""
     small = image[::REDUCE, ::REDUCE].max(axis=-1).astype(np.float32)
     small = ndimage.gaussian_filter(small, 1.0)
     mat = float(np.percentile(small, 1))
-    mask = small > (threshold if threshold is not None else mat + 12)
+    mask = small > (threshold if threshold is not None else mat_threshold(image))
     px_per_mm = PX_PER_MM / REDUCE
     disk = lambda mm: ndimage.iterate_structure(  # noqa: E731
         ndimage.generate_binary_structure(2, 1), max(1, round(mm * px_per_mm)))
@@ -131,6 +136,31 @@ def min_area_rectangle(mask: np.ndarray) -> tuple[np.ndarray, float, float, floa
         angle -= np.pi / 2
         width, height = height, width
     return centre, float(width), float(height), float(angle)
+
+
+def tighten(image: np.ndarray, centre: np.ndarray, width: float, height: float, angle: float,
+            threshold: float, minimum_fraction: float = 0.2) -> tuple[np.ndarray, float, float]:
+    """Trim edge rows and columns of the rotated rectangle that are mostly mat.
+
+    Closing the mask can join brighter mat texture (fabric stripes, dust) to a
+    document; such strips have few pixels above the mat threshold, while a
+    document's edge rows, even on dark covers, are mostly above it (measured:
+    mat columns at most 0.09, partial objects 0.3 or more, cut-off 0.2)."""
+    small = image[::REDUCE, ::REDUCE]
+    page = extract(small, centre / REDUCE, width / REDUCE, height / REDUCE, angle)
+    bright = ndimage.gaussian_filter(page.max(axis=-1).astype(np.float32), 1.0) > threshold
+    def span(fraction: np.ndarray) -> tuple[int, int]:
+        inside = np.nonzero(fraction >= minimum_fraction)[0]
+        return (int(inside[0]), int(inside[-1]) + 1) if len(inside) else (0, len(fraction))
+    left, right = span(bright.mean(axis=0))
+    top, bottom = span(bright.mean(axis=1))
+    w, h = page.shape[1], page.shape[0]
+    # Shift of the new centre in the rotated frame, back to image coordinates.
+    du = ((left + right) - w) / 2 * REDUCE
+    dv = ((top + bottom) - h) / 2 * REDUCE
+    c, s = np.cos(angle), np.sin(angle)
+    new_centre = centre + np.array([c * du - s * dv, s * du + c * dv])
+    return new_centre, (right - left) * REDUCE, (bottom - top) * REDUCE
 
 
 def snap(width_px: float, height_px: float, tolerance: float) -> tuple[float, float, str | None]:
@@ -221,8 +251,10 @@ def main() -> int:
             print(f"Refusing to overwrite {path}", file=sys.stderr)
             return 2
 
+    threshold = args.threshold if args.threshold is not None else mat_threshold(image)
     for region, path in zip(regions, paths):
         centre, width, height, angle = min_area_rectangle(region)
+        centre, width, height = tighten(image, centre, width, height, angle, threshold)
         margin = 2 * args.margin_mm * PX_PER_MM
         width, height, paper = snap(width + margin, height + margin, args.snap_tolerance)
         page = extract(image, centre, width, height, angle)

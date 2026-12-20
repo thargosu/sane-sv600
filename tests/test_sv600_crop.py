@@ -83,6 +83,19 @@ def test_faint_mat_patch_is_ignored() -> None:
     assert len(crop.find_regions(image, multi=True, minimum_area_cm2=20)) == 1
 
 
+def test_mat_stripes_next_to_sheet_are_trimmed() -> None:
+    image = synthetic_sheet(150, 200, 0.0)
+    sheet_left = int(image.shape[1] / 2 + 37 - 75 * crop.PX_PER_MM)
+    # Fabric-like vertical stripes, just above the threshold, touching the sheet.
+    top = int(image.shape[0] / 2 - 21 - 15 * crop.PX_PER_MM)
+    for x in range(sheet_left - 300, sheet_left, 12):
+        image[top:top + int(30 * crop.PX_PER_MM), x:x + 8] = 30
+    regions = crop.find_regions(image, multi=False, minimum_area_cm2=20)
+    centre, width, height, angle = crop.min_area_rectangle(regions[0])
+    centre, width, height = crop.tighten(image, centre, width, height, angle, crop.mat_threshold(image))
+    assert abs(width / crop.PX_PER_MM - 150) < 3, width / crop.PX_PER_MM
+
+
 if __name__ == "__main__":
     for name, test in sorted(globals().items()):
         if name.startswith("test_"):
