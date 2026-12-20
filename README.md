@@ -79,8 +79,8 @@ rule covering every Fujitsu device.
 
 ### 3. Scan
 
-The quick way, once you have a geometry model (step 5), is the one-shot
-script. It scans straight away (`-w` waits for **START** instead), then
+The quick way is the one-shot script, which uses the reference geometry
+model in `data/` (step 5). It scans straight away (`-w` waits for **START** instead), then
 acquires, converts and corrects the
 geometry. It then finds the document on the black mat, straightens and crops
 it, and turns it upright when Tesseract is installed and recognises the text.
@@ -136,9 +136,16 @@ sRGB with a tone curve and colour matrix fitted to ScanSnap's output
 0 = off, 1 = as much as ScanSnap). No illumination correction is applied
 yet.
 
-### 5. Build a geometry model
+### 5. Geometry model
 
-No calibrated model ships yet. To build one, scan the same unmoved,
+`data/geometry-model-v1.json` is the reference model. It was fitted on one
+SV600 against ScanSnap's output, then anchored to a ruler (see
+[`docs/calibration.md`](docs/calibration.md)). On that unit it measures
+within about 0.02 % of true size on the bed. Other units are probably close,
+but this hasn't been checked yet. A raised object, such as a closed book's
+cover, still comes out a few per cent large.
+
+To build your own model, scan the same unmoved,
 **texture-rich** objects (for example comic-book covers filling the bed) once
 with `sv600-acquire` and once with ScanSnap on Windows. Then extract the
 Windows image without resampling, and fit:
@@ -151,9 +158,8 @@ tools/sv600-geometry.py fit --linux scan.ppm --windows windows-000.jpg --model m
 `fit` detects ScanSnap's automatic rotation and absorbs its per-session crop
 offset. A model fitted this way follows ScanSnap's output, which measured
 about 0.7–1.3 % larger than true size against a ruler. Anchoring the scale to a
-ruler is described in [`docs/calibration.md`](docs/calibration.md). It will
-become a tool, and a ready-made model will ship, once it has been checked on
-more units.
+ruler is described in [`docs/calibration.md`](docs/calibration.md), but it
+isn't a tool yet.
 
 ## Tools
 

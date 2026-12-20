@@ -1,0 +1,66 @@
+{
+ "format": "sv600-geometry/1",
+ "model": "X = A(v) + S(v)*u ; Y = B(v) + c1*u + c2*u*v + c3*u^2 ; u = column/5572, v = row/4429 ; A, S cubic, B quadratic ; x_coefficients = A0..A3, S0..S3 ; y_coefficients = B0..B2, c1, c2, c3",
+ "device_frame": [
+  5572,
+  4429
+ ],
+ "output_frame": [
+  5815,
+  4356
+ ],
+ "x_coefficients": [
+  -0.664726552530317,
+  381.4430214639242,
+  -2111.298179315596,
+  466.36097736536647,
+  5817.5705153391855,
+  -769.447535768509,
+  4231.371419048457,
+  -938.998532270198
+ ],
+ "y_coefficients": [
+  -10.06587952640668,
+  4324.137879682198,
+  101.97980064494664,
+  -39.712157499642444,
+  1.8640655678382245,
+  2.5551153521312244,
+  0.21919235335712983
+ ],
+ "fit": {
+  "linux": "captures/books4-01-linux.ppm",
+  "windows": "captures/books4-01-windows-000.jpg",
+  "windows_rotation_degrees_ccw": 270,
+  "matches": 225,
+  "inliers": 221,
+  "rms_x_px": 0.15830423126907378,
+  "rms_y_px": 0.20918974366634494,
+  "covered_rows": [
+   278.0,
+   3878.0
+  ],
+  "covered_columns": [
+   278.0,
+   5228.0
+  ]
+ },
+ "scale_anchor": {
+  "method": "ruler, 2026-12-15 (aluminium 40 cm, graduated face slightly raised)",
+  "x_scale_error_rows_percent": [
+   [
+    110.0,
+    0.659
+   ],
+   [
+    1967.0,
+    1.084
+   ],
+   [
+    3950.0,
+    1.315
+   ]
+  ],
+  "y_ruler": "ruler-01 vertical, cubic accumulated-error fit"
+ }
+}

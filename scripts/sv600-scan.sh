@@ -47,14 +47,15 @@
 #   scripts/sv600-scan.sh -s 1 page.png   # sharpen like ScanSnap (0 = off)
 #   scripts/sv600-scan.sh -w page.png     # wait for the START button first
 #
-# Environment: SV600_MODEL (geometry model JSON), SV600_BUILD (build dir).
+# Environment: SV600_MODEL (geometry model JSON, default: the reference model
+# in data/), SV600_BUILD (build dir).
 # If no document is found on the mat, the whole bed is written instead.
 
 set -euo pipefail
 
 here=$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/.." && pwd)
 build=${SV600_BUILD:-$here/build}
-model=${SV600_MODEL:-$here/captures/geometry-model-v1.json}
+model=${SV600_MODEL:-$here/data/geometry-model-v1.json}
 keep=0
 crop=single
 sharpen=()

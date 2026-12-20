@@ -117,6 +117,9 @@ consistency check, not an independent validation. The ruler's graduated face
 also sits a few millimetres above the bed, so a flat reference is still needed
 to remove that height offset.
 
+This anchored model ships as `data/geometry-model-v1.json`, the default of
+`scripts/sv600-scan.sh`.
+
 ## Colour and tone (first fit, 2026-12-16)
 
 Pair `colour-01`: a comic cover and a white sheet, scanned unmoved with

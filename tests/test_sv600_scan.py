@@ -39,7 +39,6 @@ Usage: test_sv600_scan.py BUILD_DIR (for the real sv600-raw-to-ppm).
 """
 
 import importlib.util
-import json
 import os
 import pathlib
 import shutil
@@ -82,9 +81,7 @@ class Bench:
         acquire = fake / "sv600-acquire"
         acquire.write_text(FAKE_ACQUIRE)
         acquire.chmod(0o755)
-        model = work / "model.json"
-        model.write_text(json.dumps({"format": geometry.FORMAT, "output_frame": [5815, 4356],
-                                     **geometry.SEED_MODEL}))
+        model = ROOT / "data" / "geometry-model-v1.json"
         self.tmp = work / "tmp"
         self.tmp.mkdir()
         self.env = dict(os.environ, SV600_BUILD=str(fake), SV600_MODEL=str(model), TMPDIR=str(self.tmp))
