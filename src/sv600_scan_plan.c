@@ -42,7 +42,8 @@
 static bool
 add_step(struct sv600_scan_plan *plan, const char *name,
          const uint8_t *cdb, size_t cdb_size,
-         const uint8_t *payload, size_t payload_size)
+         const uint8_t *payload, size_t payload_size,
+         struct sv600_step_timing timing)
 {
   struct sv600_scan_plan_step *step;
 
@@ -52,6 +53,7 @@ add_step(struct sv600_scan_plan *plan, const char *name,
     return false;
   step = &plan->steps[plan->step_count++];
   step->name = name;
+  step->timing = timing;
   memcpy(step->cdb, cdb, cdb_size);
   step->cdb_size = cdb_size;
   if (payload_size)
@@ -112,6 +114,14 @@ sv600_build_a3_300_scan_plan(struct sv600_scan_plan *plan)
     0, 0, 0, 0, 0, 0, 0, 0xc0, 0, 0, 0x57, 0x10, 0, 0, 0x45, 0x34,
     0, 0
   };
+  /* Captured sequence: first mode select, then 150 ms + GHS + 600 ms; SET
+   * SCAN MODE, then 20 ms + GHS; SET SCAN (1), then a 60 ms settle; the
+   * following mode select, then 8 ms + GHS. */
+  static const struct sv600_step_timing none = {0, false, 0};
+  static const struct sv600_step_timing after_first_mode = {150, true, 600};
+  static const struct sv600_step_timing after_scan_mode = {20, true, 0};
+  static const struct sv600_step_timing after_set_scan_1 = {60, false, 0};
+  static const struct sv600_step_timing after_mode_3406 = {8, true, 0};
   uint8_t lut[266];
 
   if (!plan)
@@ -119,30 +129,32 @@ sv600_build_a3_300_scan_plan(struct sv600_scan_plan *plan)
   memset(plan, 0, sizeof(*plan));
   build_lut(lut);
   return add_step(plan, "MODE SELECT (2c06)", mode_select_cdb,
-                  sizeof(mode_select_cdb), mode_2c06, sizeof(mode_2c06))
+                  sizeof(mode_select_cdb), mode_2c06, sizeof(mode_2c06),
+                  after_first_mode)
     && add_step(plan, "SEND DIAGNOSTIC: SET SCAN (0)",
                 send_diagnostic_cdb_17, sizeof(send_diagnostic_cdb_17),
-                set_scan_0, sizeof(set_scan_0))
+                set_scan_0, sizeof(set_scan_0), none)
     && add_step(plan, "SEND DIAGNOSTIC: SET SCAN MODE",
                 send_diagnostic_cdb_19, sizeof(send_diagnostic_cdb_19),
-                set_scan_mode, sizeof(set_scan_mode))
+                set_scan_mode, sizeof(set_scan_mode), after_scan_mode)
     && add_step(plan, "SEND DIAGNOSTIC: SET SCAN (1)",
                 send_diagnostic_cdb_17, sizeof(send_diagnostic_cdb_17),
-                set_scan_1, sizeof(set_scan_1))
+                set_scan_1, sizeof(set_scan_1), after_set_scan_1)
     && add_step(plan, "MODE SELECT (3406)", mode_select_cdb,
-                sizeof(mode_select_cdb), mode_3406, sizeof(mode_3406))
+                sizeof(mode_select_cdb), mode_3406, sizeof(mode_3406),
+                after_mode_3406)
     && add_step(plan, "SEND DIAGNOSTIC: CHANGE IRLED (on)",
                 send_diagnostic_cdb_17, sizeof(send_diagnostic_cdb_17),
-                ir_on, sizeof(ir_on))
+                ir_on, sizeof(ir_on), none)
     && add_step(plan, "SEND DIAGNOSTIC: CHANGE IRLED (off)",
                 send_diagnostic_cdb_17, sizeof(send_diagnostic_cdb_17),
-                ir_off, sizeof(ir_off))
+                ir_off, sizeof(ir_off), none)
     && add_step(plan, "WRITE (10): neutral LUT", write_lut_cdb,
-                sizeof(write_lut_cdb), lut, sizeof(lut))
+                sizeof(write_lut_cdb), lut, sizeof(lut), none)
     && add_step(plan, "MODE SELECT (3c06)", mode_select_cdb,
-                sizeof(mode_select_cdb), mode_3c06, sizeof(mode_3c06))
+                sizeof(mode_select_cdb), mode_3c06, sizeof(mode_3c06), none)
     && add_step(plan, "SET WINDOW: A3/Auto 300 dpi", set_window_cdb,
-                sizeof(set_window_cdb), window, sizeof(window))
+                sizeof(set_window_cdb), window, sizeof(window), none)
     && add_step(plan, "START SCAN", start_scan_cdb, sizeof(start_scan_cdb),
-                start_scan_payload, sizeof(start_scan_payload));
+                start_scan_payload, sizeof(start_scan_payload), none);
 }

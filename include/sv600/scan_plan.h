@@ -47,8 +47,18 @@
 #define SV600_SCAN_PLAN_MAX_PAYLOAD_SIZE 266u
 
 /* A data-only scan recipe. This API deliberately has no libusb dependency. */
+/* Host timing after a step succeeds, as captured from Windows: wait
+ * settle_ms, then (if read_status) read the hardware status, then wait
+ * after_status_ms. */
+struct sv600_step_timing {
+  unsigned int settle_ms;
+  bool read_status;
+  unsigned int after_status_ms;
+};
+
 struct sv600_scan_plan_step {
   const char *name;
+  struct sv600_step_timing timing;
   uint8_t cdb[SV600_SCAN_PLAN_MAX_CDB_SIZE];
   size_t cdb_size;
   uint8_t payload[SV600_SCAN_PLAN_MAX_PAYLOAD_SIZE];

@@ -42,6 +42,9 @@ import sys
 import numpy as np
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT / "tools"))  # for sv600_image
+import sv600_image  # noqa: E402
+
 spec = importlib.util.spec_from_file_location("sv600_geometry", ROOT / "tools" / "sv600-geometry.py")
 geometry = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(geometry)
@@ -106,7 +109,7 @@ def test_default_channels_grow_away_from_foot() -> None:
 
 def test_colour_keeps_black_and_clips_paper_white() -> None:
     device = np.array([[[0, 0, 0], [226, 225, 228], [128, 128, 128]]], dtype=np.uint8)
-    srgb = geometry.to_srgb(device, geometry.DEFAULT_COLOUR)
+    srgb = sv600_image.to_srgb(device, sv600_image.DEFAULT_COLOUR)
     assert srgb[0, 0].max() == 0
     assert srgb[0, 1].min() >= 250, srgb[0, 1]  # ScanSnap maps paper white to white
     assert 150 < int(srgb[0, 2].mean()) < 230, srgb[0, 2]  # mid-grey is lifted
@@ -116,10 +119,10 @@ def test_sharpen_keeps_flat_areas_and_steepens_edges() -> None:
     image = np.full((40, 40, 3), 120, dtype=np.uint8)
     image[:, 20:] = 200
     soft = np.asarray(geometry.ndimage.gaussian_filter(image.astype(np.float32), (0, 1.5, 0)) + 0.5, dtype=np.uint8)
-    sharp = geometry.sharpen(soft, 1.0)
+    sharp = sv600_image.sharpen(soft, 1.0)
     assert np.array_equal(sharp[:, :5], soft[:, :5]) and np.array_equal(sharp[:, -5:], soft[:, -5:])
     assert np.abs(np.diff(sharp[20, :, 1].astype(int))).max() > np.abs(np.diff(soft[20, :, 1].astype(int))).max()
-    assert np.array_equal(geometry.sharpen(soft, 0), soft)
+    assert np.array_equal(sv600_image.sharpen(soft, 0), soft)
 
 
 def test_sampling_maps_match_exact_inverse() -> None:

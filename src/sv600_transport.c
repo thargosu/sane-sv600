@@ -37,11 +37,8 @@
 
 #include "sv600/transport.h"
 
+#include <limits.h>
 #include <string.h>
-
-#define SV600_BULK_OUT_ENDPOINT 0x02u
-#define SV600_BULK_IN_ENDPOINT 0x81u
-#define SV600_INQUIRY_TIMEOUT_MS 30000u
 
 bool
 sv600_build_command_frame(uint8_t frame[SV600_COMMAND_FRAME_SIZE],
@@ -66,14 +63,29 @@ sv600_build_standard_inquiry_cdb(
   cdb[4] = SV600_STANDARD_INQUIRY_REPLY_SIZE;
 }
 
+static void
+put_block_length(uint8_t cdb[10])
+{
+  cdb[6] = (uint8_t)(SV600_IMAGE_BLOCK_SIZE >> 16);
+  cdb[7] = (uint8_t)(SV600_IMAGE_BLOCK_SIZE >> 8);
+  cdb[8] = (uint8_t)SV600_IMAGE_BLOCK_SIZE;
+}
+
 void
 sv600_build_image_ready_poll_cdb(uint8_t cdb[10])
 {
-  static const uint8_t observed_cdb[10] = {
-    0xf1, 0x10, 0, 0, 0, 0, 0x07, 0x65, 0x9c, 0
-  };
+  memset(cdb, 0, 10);
+  cdb[0] = 0xf1; /* vendor command, observed with 0x10 */
+  cdb[1] = 0x10;
+  put_block_length(cdb);
+}
 
-  memcpy(cdb, observed_cdb, sizeof(observed_cdb));
+void
+sv600_build_image_read_cdb(uint8_t cdb[10])
+{
+  memset(cdb, 0, 10);
+  cdb[0] = 0x28; /* READ (10), image data type 0 */
+  put_block_length(cdb);
 }
 
 static void
@@ -106,52 +118,100 @@ sv600_decode_standard_inquiry(const uint8_t *reply, size_t reply_size,
   return true;
 }
 
-static int
-transfer_exact(libusb_device_handle *handle, unsigned char endpoint,
-               unsigned char *buffer, int length)
+int
+sv600_transfer_exact(libusb_device_handle *handle, unsigned char endpoint,
+                     uint8_t *bytes, size_t size)
 {
   int transferred = 0;
-  int status = libusb_bulk_transfer(handle, endpoint, buffer, length,
-                                    &transferred, SV600_INQUIRY_TIMEOUT_MS);
+  int status;
 
+  if (!handle || !bytes || size > INT_MAX)
+    return LIBUSB_ERROR_INVALID_PARAM;
+  status = libusb_bulk_transfer(handle, endpoint, bytes, (int)size,
+                                &transferred, SV600_TIMEOUT_MS);
   if (status != LIBUSB_SUCCESS)
     return status;
-  return transferred == length ? LIBUSB_SUCCESS : LIBUSB_ERROR_IO;
+  return transferred == (int)size ? LIBUSB_SUCCESS : LIBUSB_ERROR_IO;
 }
 
 static int
-read_command(libusb_device_handle *handle, const uint8_t *cdb, size_t cdb_size,
-             uint8_t *reply, size_t reply_capacity, size_t *reply_size,
-             uint8_t status_frame[SV600_STATUS_FRAME_SIZE])
+send_command_frame(libusb_device_handle *handle, const uint8_t *cdb,
+                   size_t cdb_size)
 {
-  uint8_t command_frame[SV600_COMMAND_FRAME_SIZE];
+  uint8_t frame[SV600_COMMAND_FRAME_SIZE];
+
+  if (!sv600_build_command_frame(frame, cdb, cdb_size))
+    return LIBUSB_ERROR_INVALID_PARAM;
+  return sv600_transfer_exact(handle, SV600_BULK_OUT_ENDPOINT, frame,
+                              sizeof(frame));
+}
+
+static int
+read_status_frame(libusb_device_handle *handle,
+                  uint8_t status_frame[SV600_STATUS_FRAME_SIZE])
+{
+  return sv600_transfer_exact(handle, SV600_BULK_IN_ENDPOINT, status_frame,
+                              SV600_STATUS_FRAME_SIZE);
+}
+
+int
+sv600_send_command(libusb_device_handle *handle,
+                   const uint8_t *cdb, size_t cdb_size,
+                   const uint8_t *payload, size_t payload_size,
+                   uint8_t status_frame[SV600_STATUS_FRAME_SIZE])
+{
+  int status;
+
+  if (!handle || !status_frame || (payload_size && !payload))
+    return LIBUSB_ERROR_INVALID_PARAM;
+  status = send_command_frame(handle, cdb, cdb_size);
+  /* libusb takes a non-const buffer even for OUT transfers. */
+  if (status == LIBUSB_SUCCESS && payload_size)
+    status = sv600_transfer_exact(handle, SV600_BULK_OUT_ENDPOINT,
+                                  (uint8_t *)payload, payload_size);
+  if (status == LIBUSB_SUCCESS)
+    status = read_status_frame(handle, status_frame);
+  return status;
+}
+
+int
+sv600_read_command(libusb_device_handle *handle,
+                   const uint8_t *cdb, size_t cdb_size,
+                   uint8_t *reply, size_t reply_capacity, size_t *reply_size,
+                   uint8_t status_frame[SV600_STATUS_FRAME_SIZE])
+{
   int transferred = 0;
   int status;
 
   if (!handle || !reply || !reply_size || !status_frame || reply_capacity == 0
-      || reply_capacity > UINT8_MAX)
+      || reply_capacity > INT_MAX)
     return LIBUSB_ERROR_INVALID_PARAM;
+  *reply_size = 0;
+  status = send_command_frame(handle, cdb, cdb_size);
+  if (status == LIBUSB_SUCCESS)
+    status = libusb_bulk_transfer(handle, SV600_BULK_IN_ENDPOINT, reply,
+                                  (int)reply_capacity, &transferred,
+                                  SV600_TIMEOUT_MS);
+  if (status == LIBUSB_SUCCESS) {
+    *reply_size = (size_t)transferred;
+    status = read_status_frame(handle, status_frame);
+  }
+  return status;
+}
 
-  if (!sv600_build_command_frame(command_frame, cdb, cdb_size))
-    return LIBUSB_ERROR_OTHER;
+/* sv600_read_command, requiring a zero transport status. */
+static int
+read_command_ok(libusb_device_handle *handle, const uint8_t *cdb,
+                size_t cdb_size, uint8_t *reply, size_t reply_capacity,
+                size_t *reply_size,
+                uint8_t status_frame[SV600_STATUS_FRAME_SIZE])
+{
+  int status = sv600_read_command(handle, cdb, cdb_size, reply, reply_capacity,
+                                  reply_size, status_frame);
 
-  status = transfer_exact(handle, SV600_BULK_OUT_ENDPOINT, command_frame,
-                          sizeof(command_frame));
-  if (status != LIBUSB_SUCCESS)
-    return status;
-  status = libusb_bulk_transfer(handle, SV600_BULK_IN_ENDPOINT, reply,
-                                (int)reply_capacity, &transferred,
-                                SV600_INQUIRY_TIMEOUT_MS);
-  if (status != LIBUSB_SUCCESS)
-    return status;
-  *reply_size = (size_t)transferred;
-  status = transfer_exact(handle, SV600_BULK_IN_ENDPOINT, status_frame,
-                          SV600_STATUS_FRAME_SIZE);
-  if (status != LIBUSB_SUCCESS)
-    return status;
-  if (status_frame[SV600_STATUS_OFFSET] != 0)
-    return LIBUSB_ERROR_IO;
-  return LIBUSB_SUCCESS;
+  if (status == LIBUSB_SUCCESS && status_frame[SV600_STATUS_OFFSET] != 0)
+    status = LIBUSB_ERROR_IO;
+  return status;
 }
 
 int
@@ -168,8 +228,8 @@ sv600_read_inquiry(libusb_device_handle *handle, bool evpd, uint8_t page,
   cdb[1] = evpd ? 1 : 0;
   cdb[2] = page;
   cdb[4] = (uint8_t)reply_capacity;
-  return read_command(handle, cdb, sizeof(cdb), reply, reply_capacity,
-                      reply_size, status_frame);
+  return read_command_ok(handle, cdb, sizeof(cdb), reply, reply_capacity,
+                         reply_size, status_frame);
 }
 
 int
@@ -205,8 +265,8 @@ sv600_read_hardware_status(libusb_device_handle *handle,
     return LIBUSB_ERROR_INVALID_PARAM;
   cdb[0] = 0xc2; /* GET_HW_STATUS */
   cdb[8] = sizeof(reply);
-  status = read_command(handle, cdb, sizeof(cdb), reply, sizeof(reply),
-                        &reply_size, status_frame);
+  status = read_command_ok(handle, cdb, sizeof(cdb), reply, sizeof(reply),
+                           &reply_size, status_frame);
   if (status != LIBUSB_SUCCESS)
     return status;
   if (reply_size < 8)

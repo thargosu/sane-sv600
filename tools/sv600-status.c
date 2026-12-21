@@ -35,8 +35,8 @@
  * to do so, delete this exception statement from your version.
  */
 
+#include "sv600/device.h"
 #include "sv600/transport.h"
-#include "sv600/usb.h"
 
 #include <poll.h>
 #include <stdio.h>
@@ -51,39 +51,12 @@ usage(const char *program)
         stderr);
 }
 
-static libusb_device *
-find_scanner(libusb_context *context)
-{
-  libusb_device **devices = NULL;
-  libusb_device *scanner = NULL;
-  ssize_t count = libusb_get_device_list(context, &devices);
-  ssize_t index;
-
-  if (count < 0)
-    return NULL;
-  for (index = 0; index < count; index++) {
-    struct libusb_device_descriptor descriptor;
-    if (libusb_get_device_descriptor(devices[index], &descriptor)
-        == LIBUSB_SUCCESS
-        && sv600_usb_function_for(descriptor.idVendor, descriptor.idProduct)
-             == SV600_USB_SCAN_ENGINE) {
-      scanner = libusb_ref_device(devices[index]);
-      break;
-    }
-  }
-  libusb_free_device_list(devices, 1);
-  return scanner;
-}
-
 int
 main(int argc, char **argv)
 {
   const int watch = argc == 3 && strcmp(argv[2], "--watch") == 0;
-  libusb_context *context = NULL;
-  libusb_device *scanner;
-  libusb_device_handle *handle = NULL;
+  struct sv600_device device;
   int last_switch = -1;
-  int claimed = 0;
   int status;
 
   if ((argc != 2 && argc != 3) || strcmp(argv[1], "--execute") != 0
@@ -91,25 +64,17 @@ main(int argc, char **argv)
     usage(argv[0]);
     return 2;
   }
-  status = libusb_init(&context);
-  if (status != LIBUSB_SUCCESS)
+  status = sv600_device_open(&device);
+  if (status != LIBUSB_SUCCESS) {
+    fprintf(stderr, "%s\n", sv600_device_open_error(status));
     return 1;
-  scanner = find_scanner(context);
-  if (!scanner) {
-    fputs("ScanSnap SV600 scan engine (04c5:128e) not found\n", stderr);
-    libusb_exit(context);
-    return 1;
-  }
-  status = libusb_open(scanner, &handle);
-  if (status == LIBUSB_SUCCESS) {
-    status = libusb_claim_interface(handle, 0);
-    claimed = status == LIBUSB_SUCCESS;
   }
   while (status == LIBUSB_SUCCESS) {
     struct sv600_hardware_status hardware_status;
     uint8_t status_frame[SV600_STATUS_FRAME_SIZE];
 
-    status = sv600_read_hardware_status(handle, &hardware_status, status_frame);
+    status = sv600_read_hardware_status(device.handle, &hardware_status,
+                                        status_frame);
     if (status != LIBUSB_SUCCESS)
       break;
     if (!watch || last_switch != (int)hardware_status.scan_switch_pressed) {
@@ -125,12 +90,7 @@ main(int argc, char **argv)
       break;
     (void)poll(NULL, 0, 200);
   }
-  if (claimed)
-    (void)libusb_release_interface(handle, 0);
-  if (handle)
-    libusb_close(handle);
-  libusb_unref_device(scanner);
-  libusb_exit(context);
+  sv600_device_close(&device);
   if (status != LIBUSB_SUCCESS) {
     fprintf(stderr, "GET_HW_STATUS failed: %s\n", libusb_error_name(status));
     return 1;

@@ -67,6 +67,11 @@ main(void)
       printf("\n    payload hex: ");
       print_bytes(step->payload, step->payload_size);
     }
+    if (step->timing.settle_ms || step->timing.read_status
+        || step->timing.after_status_ms)
+      printf("\n    then: wait %u ms%s, wait %u ms", step->timing.settle_ms,
+             step->timing.read_status ? ", read hardware status" : "",
+             step->timing.after_status_ms);
     putchar('\n');
   }
   return 0;

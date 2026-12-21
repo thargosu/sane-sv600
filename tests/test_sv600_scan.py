@@ -49,6 +49,7 @@ import tempfile
 import numpy as np
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT / "tools"))  # for sv600_image
 SCAN = ROOT / "scripts" / "sv600-scan.sh"
 spec = importlib.util.spec_from_file_location("sv600_geometry", ROOT / "tools" / "sv600-geometry.py")
 geometry = importlib.util.module_from_spec(spec)

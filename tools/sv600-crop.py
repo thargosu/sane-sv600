@@ -55,7 +55,6 @@ true size, so they rarely snap; flat sheets do.
 from __future__ import annotations
 
 import argparse
-import importlib.util
 import pathlib
 import shutil
 import subprocess
@@ -71,10 +70,20 @@ except ImportError as error:
     print("sv600-crop requires numpy, Pillow, and scipy", file=sys.stderr)
     raise SystemExit(2) from error
 
+from sv600_image import DEFAULT_SHARPEN, IMAGE_FORMATS, finish, save_image
+
 Image.MAX_IMAGE_PIXELS = None
 
 PX_PER_MM = 300 / 25.4
-REDUCE = 4
+REDUCE = 4  # detection runs at 75 dpi
+
+# Detection thresholds, in raw device values (0-255) of the darkest
+# component-maximum, relative to the mat level (its 1st percentile).
+MAT_MARGIN = 12          # document pixels are at least this much above the mat
+BRIGHT_MARGIN = 40       # "clearly bright" pixels, for rejecting mat patches
+MINIMUM_BRIGHT = 0.15    # fraction of clearly bright pixels a document needs
+CLOSE_MM, OPEN_MM = 3, 2  # bridge gaps, then drop specks
+EDGE_FRACTION = 0.2      # tighten(): see its docstring
 PAPER_MM = {
     "A3": (297, 420), "A4": (210, 297), "A5": (148, 210), "A6": (105, 148),
     "B5": (176, 250), "Letter": (215.9, 279.4), "Legal": (215.9, 355.6),
@@ -83,7 +92,7 @@ PAPER_MM = {
 
 def mat_threshold(image: np.ndarray) -> float:
     small = ndimage.gaussian_filter(image[::REDUCE, ::REDUCE].max(axis=-1).astype(np.float32), 1.0)
-    return float(np.percentile(small, 1)) + 12
+    return float(np.percentile(small, 1)) + MAT_MARGIN
 
 
 def find_regions(image: np.ndarray, multi: bool, minimum_area_cm2: float,
@@ -94,20 +103,23 @@ def find_regions(image: np.ndarray, multi: bool, minimum_area_cm2: float,
     mat = float(np.percentile(small, 1))
     mask = small > (threshold if threshold is not None else mat_threshold(image))
     px_per_mm = PX_PER_MM / REDUCE
-    disk = lambda mm: ndimage.iterate_structure(  # noqa: E731
-        ndimage.generate_binary_structure(2, 1), max(1, round(mm * px_per_mm)))
-    mask = ndimage.binary_closing(mask, disk(3), border_value=0)
+
+    def disk(mm: float) -> np.ndarray:
+        return ndimage.iterate_structure(ndimage.generate_binary_structure(2, 1),
+                                         max(1, round(mm * px_per_mm)))
+
+    mask = ndimage.binary_closing(mask, disk(CLOSE_MM), border_value=0)
     mask = ndimage.binary_fill_holes(mask)
-    mask = ndimage.binary_opening(mask, disk(2))
+    mask = ndimage.binary_opening(mask, disk(OPEN_MM))
     labels, count = ndimage.label(mask)
     if count == 0:
         return []
     areas = ndimage.sum(mask, labels, range(1, count + 1)) / px_per_mm ** 2 / 100  # cm2
     # Faint mat patches pass the threshold but have almost no bright pixels;
     # even dark covers have lettering, highlights or a light edge.
-    bright = ndimage.mean(small > mat + 40, labels, range(1, count + 1))
+    bright = ndimage.mean(small > mat + BRIGHT_MARGIN, labels, range(1, count + 1))
     order = np.argsort(areas)[::-1]
-    keep = [i for i in order if areas[i] >= minimum_area_cm2 and bright[i] >= 0.15]
+    keep = [i for i in order if areas[i] >= minimum_area_cm2 and bright[i] >= MINIMUM_BRIGHT]
     if not multi:
         keep = keep[:1]
     return [labels == i + 1 for i in keep]
@@ -139,7 +151,7 @@ def min_area_rectangle(mask: np.ndarray) -> tuple[np.ndarray, float, float, floa
 
 
 def tighten(image: np.ndarray, centre: np.ndarray, width: float, height: float, angle: float,
-            threshold: float, minimum_fraction: float = 0.2) -> tuple[np.ndarray, float, float]:
+            threshold: float, minimum_fraction: float = EDGE_FRACTION) -> tuple[np.ndarray, float, float]:
     """Trim edge rows and columns of the rotated rectangle that are mostly mat.
 
     Closing the mask can join brighter mat texture (fabric stripes, dust) to a
@@ -210,15 +222,6 @@ def upright_rotation(page: np.ndarray, minimum_confidence: float) -> int:
 EXIT_NO_DOCUMENT = 3
 
 
-def load_geometry():
-    """sv600-geometry.py next to this file: colour, sharpening and safe writes."""
-    path = pathlib.Path(__file__).resolve().with_name("sv600-geometry.py")
-    spec = importlib.util.spec_from_file_location("sv600_geometry", path)
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
-
-
 def output_paths(output: pathlib.Path, count: int) -> list[pathlib.Path]:
     if count == 1:
         return [output]
@@ -243,10 +246,9 @@ def main() -> int:
     parser.add_argument("--orient-confidence", type=float, default=2.0)
     args = parser.parse_args()
 
-    geometry = load_geometry()
-    amount = geometry.DEFAULT_SHARPEN if args.sharpen is None else args.sharpen
+    amount = DEFAULT_SHARPEN if args.sharpen is None else args.sharpen
     for path in output_paths(args.output, 2 if args.multi else 1):
-        if path.suffix.lower() not in geometry.IMAGE_FORMATS:
+        if path.suffix.lower() not in IMAGE_FORMATS:
             print(f"{path}: use a .png, .jpg, .tif or .ppm name", file=sys.stderr)
             return 2
     with Image.open(args.input) as source:
@@ -271,14 +273,14 @@ def main() -> int:
         width, height, paper = snap(width, height, args.snap_tolerance)
         page = extract(image, centre, width, height, angle)
         if args.to_srgb:
-            page = geometry.finish(page, amount)
+            page = finish(page, amount)
         turn = 0 if args.no_orient else upright_rotation(page, args.orient_confidence)
         if turn:
             page = np.rot90(page, k=-turn // 90)
             if turn in (90, 270):
                 width, height = height, width
         try:
-            geometry.save_image(path, np.ascontiguousarray(page))
+            save_image(path, np.ascontiguousarray(page))
         except FileExistsError as error:
             print(error, file=sys.stderr)
             return 2

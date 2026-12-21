@@ -35,8 +35,8 @@
  * to do so, delete this exception statement from your version.
  */
 
+#include "sv600/device.h"
 #include "sv600/transport.h"
-#include "sv600/usb.h"
 #include "sv600/vpd.h"
 
 #include <stdio.h>
@@ -50,73 +50,29 @@ usage(const char *program)
         "Without --execute no device is opened or claimed.\n", stderr);
 }
 
-static libusb_device *
-find_scanner(libusb_context *context)
-{
-  libusb_device **devices = NULL;
-  libusb_device *scanner = NULL;
-  ssize_t count;
-  ssize_t index;
-
-  count = libusb_get_device_list(context, &devices);
-  if (count < 0)
-    return NULL;
-  for (index = 0; index < count; index++) {
-    struct libusb_device_descriptor descriptor;
-    if (libusb_get_device_descriptor(devices[index], &descriptor)
-        == LIBUSB_SUCCESS
-        && sv600_usb_function_for(descriptor.idVendor, descriptor.idProduct)
-             == SV600_USB_SCAN_ENGINE) {
-      scanner = libusb_ref_device(devices[index]);
-      break;
-    }
-  }
-  libusb_free_device_list(devices, 1);
-  return scanner;
-}
-
 int
 main(int argc, char **argv)
 {
   uint8_t reply[204];
   uint8_t status_frame[SV600_STATUS_FRAME_SIZE];
-  libusb_context *context = NULL;
-  libusb_device *scanner;
-  libusb_device_handle *handle = NULL;
+  struct sv600_device device;
   size_t reply_size = 0;
   size_t index;
   struct sv600_vpd_summary summary;
-  int claimed = 0;
   int status;
 
   if (argc != 2 || strcmp(argv[1], "--execute") != 0) {
     usage(argv[0]);
     return 2;
   }
-  status = libusb_init(&context);
-  if (status != LIBUSB_SUCCESS)
-    return 1;
-  scanner = find_scanner(context);
-  if (!scanner) {
-    fputs("ScanSnap SV600 scan engine (04c5:128e) not found\n", stderr);
-    libusb_exit(context);
+  status = sv600_device_open(&device);
+  if (status != LIBUSB_SUCCESS) {
+    fprintf(stderr, "%s\n", sv600_device_open_error(status));
     return 1;
   }
-  status = libusb_open(scanner, &handle);
-  if (status == LIBUSB_SUCCESS) {
-    status = libusb_claim_interface(handle, 0);
-    claimed = status == LIBUSB_SUCCESS;
-  }
-  if (status == LIBUSB_SUCCESS)
-    status = sv600_read_inquiry(handle, true, 0xf0, reply, sizeof(reply),
-                                 &reply_size, status_frame);
-  if (handle) {
-    if (claimed)
-      (void)libusb_release_interface(handle, 0);
-    libusb_close(handle);
-  }
-  libusb_unref_device(scanner);
-  libusb_exit(context);
+  status = sv600_read_inquiry(device.handle, true, 0xf0, reply, sizeof(reply),
+                              &reply_size, status_frame);
+  sv600_device_close(&device);
   if (status != LIBUSB_SUCCESS) {
     fprintf(stderr, "VPD inquiry failed: %s\n", libusb_error_name(status));
     return 1;

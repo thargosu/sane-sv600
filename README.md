@@ -58,6 +58,10 @@ cmake --build build
 ctest --test-dir build --output-on-failure
 ```
 
+`cmake --install build` installs the C tools; `-DSV600_WERROR=OFF` stops
+warnings from failing the build (useful with newer compilers). The Python
+tools and the scan script run from the source tree.
+
 The same checks run on GitHub Actions (`.github/workflows/ci.yml`) for every
 push, with `shellcheck scripts/*.sh`, `ruff check tools tests` and `cppcheck`.
 No test touches a scanner.
@@ -173,16 +177,14 @@ isn't a tool yet.
 | `scripts/sv600-scan.sh` | yes (one scan) | One-shot scan to a corrected, cropped PNG/JPEG/TIFF |
 | `tools/sv600-crop.py` | no | Find, deskew, crop and orient documents in a corrected image |
 | `sv600-inspect` | no | libusb descriptor dump |
-| `sv600-inquiry-frame` | no | Print an unsent INQUIRY bulk frame |
 | `sv600-scan-plan` | no | Print the scan command sequence (cannot send it) |
 | `sv600-inquiry --execute` | read-only | Standard INQUIRY |
 | `sv600-vpd --execute` | read-only | Vendor capability page `0xf0` |
 | `sv600-status --execute [--watch]` | read-only | Hardware status, START button |
-| `sv600-acquire --execute [--wait-start] --output PATH` | **scans** | One full scan to a raw file (`--dry-run` does no I/O) |
+| `sv600-acquire --execute [--wait-start] --output PATH` | **scans** | One full scan to a raw file |
 | `sv600-raw-inspect` | no | Raw stream framing report, no pixels printed |
 | `sv600-raw-to-ppm` | no | Raw stream → uncorrected PPM |
 | `tools/sv600-geometry.py fit/apply` | no | Fit and apply geometric correction |
-| `tools/sv600-pair-register.py` | no | First-stage global Linux/Windows registration (JSON only) |
 | `tools/sv600-trace-timeline.py` | no | Decode a USBPcap capture into a command timeline, no pixel data |
 | `tools/sv600-trace-image-stats.py` | no | Aggregate image-transfer statistics from a capture |
 

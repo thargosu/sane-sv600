@@ -55,6 +55,14 @@
 #define SV600_STATUS_FRAME_CODE 0x53u
 #define SV600_STATUS_OFFSET 9u
 
+#define SV600_BULK_OUT_ENDPOINT 0x02u
+#define SV600_BULK_IN_ENDPOINT 0x81u
+#define SV600_TIMEOUT_MS 30000u
+
+/* One READ(10) image block as Windows requests it (0x07659c bytes); the
+ * same length appears in the image-readiness poll. */
+#define SV600_IMAGE_BLOCK_SIZE 484764u
+
 #define SV600_STANDARD_INQUIRY_CDB_SIZE 6u
 #define SV600_STANDARD_INQUIRY_REPLY_SIZE 96u
 
@@ -86,8 +94,30 @@ void sv600_build_standard_inquiry_cdb(
  * Its three-byte allocation field starts at byte 6, not byte 5.
  */
 void sv600_build_image_ready_poll_cdb(uint8_t cdb[10]);
+void sv600_build_image_read_cdb(uint8_t cdb[10]);
 
 /* Decode the fixed-width text fields returned by standard INQUIRY. */
+/* One bulk transfer of exactly size bytes (LIBUSB_ERROR_IO if short). */
+int sv600_transfer_exact(libusb_device_handle *handle, unsigned char endpoint,
+                         uint8_t *bytes, size_t size);
+
+/* The two command exchanges.  Each sends a command frame for cdb, then
+ * either sends payload (may be empty) or reads up to reply_capacity bytes
+ * into reply, then reads the status frame.  They return LIBUSB_SUCCESS once
+ * the whole exchange completed, whatever the transport status; the caller
+ * judges status_frame[SV600_STATUS_OFFSET] (0 is good). */
+int sv600_send_command(libusb_device_handle *handle,
+                       const uint8_t *cdb, size_t cdb_size,
+                       const uint8_t *payload, size_t payload_size,
+                       uint8_t status_frame[SV600_STATUS_FRAME_SIZE]);
+int sv600_read_command(libusb_device_handle *handle,
+                       const uint8_t *cdb, size_t cdb_size,
+                       uint8_t *reply, size_t reply_capacity, size_t *reply_size,
+                       uint8_t status_frame[SV600_STATUS_FRAME_SIZE]);
+
+/* The functions below return LIBUSB_ERROR_IO for a non-zero transport
+ * status. */
+
 bool sv600_decode_standard_inquiry(const uint8_t *reply, size_t reply_size,
                                    struct sv600_inquiry_identity *identity);
 

@@ -39,11 +39,20 @@ project(scansnap_sv600 VERSION 0.1.0 LANGUAGES C)
 
 include(CTest)
 
+option(SV600_WERROR "Treat compiler warnings as errors" ON)
+
 find_package(PkgConfig REQUIRED)
 pkg_check_modules(LIBUSB REQUIRED IMPORTED_TARGET libusb-1.0)
 
+# Warning flags for every target in this project.
+set(SV600_WARNINGS -Wall -Wextra -Wpedantic)
+if(SV600_WERROR)
+  list(APPEND SV600_WARNINGS -Werror)
+endif()
+
 add_library(sv600_usb STATIC
   src/sv600_usb.c
+  src/sv600_device.c
   src/sv600_transport.c
   src/sv600_vpd.c
   src/sv600_scan_plan.c
@@ -54,46 +63,30 @@ target_include_directories(sv600_usb
 )
 target_link_libraries(sv600_usb PUBLIC PkgConfig::LIBUSB)
 target_compile_features(sv600_usb PUBLIC c_std_11)
-target_compile_options(sv600_usb PRIVATE -Wall -Wextra -Wpedantic -Werror)
+target_compile_options(sv600_usb PRIVATE ${SV600_WARNINGS})
 
-add_executable(sv600-inspect tools/sv600-inspect.c)
-target_link_libraries(sv600-inspect PRIVATE sv600_usb)
-target_compile_options(sv600-inspect PRIVATE -Wall -Wextra -Wpedantic -Werror)
+# Tools that talk to the scanner (or describe its USB side).
+set(SV600_USB_TOOLS
+  sv600-inspect sv600-inquiry sv600-vpd sv600-status sv600-scan-plan sv600-acquire)
+# Tools that only process files.
+set(SV600_FILE_TOOLS sv600-raw-inspect sv600-raw-to-ppm)
 
-add_executable(sv600-inquiry-frame tools/sv600-inquiry-frame.c)
-target_link_libraries(sv600-inquiry-frame PRIVATE sv600_usb)
-target_compile_options(sv600-inquiry-frame PRIVATE -Wall -Wextra -Wpedantic -Werror)
+foreach(tool IN LISTS SV600_USB_TOOLS SV600_FILE_TOOLS)
+  add_executable(${tool} tools/${tool}.c)
+  target_compile_options(${tool} PRIVATE ${SV600_WARNINGS})
+endforeach()
+foreach(tool IN LISTS SV600_USB_TOOLS)
+  target_link_libraries(${tool} PRIVATE sv600_usb)
+endforeach()
 
-add_executable(sv600-inquiry tools/sv600-inquiry.c)
-target_link_libraries(sv600-inquiry PRIVATE sv600_usb)
-target_compile_options(sv600-inquiry PRIVATE -Wall -Wextra -Wpedantic -Werror)
-
-add_executable(sv600-vpd tools/sv600-vpd.c)
-target_link_libraries(sv600-vpd PRIVATE sv600_usb)
-target_compile_options(sv600-vpd PRIVATE -Wall -Wextra -Wpedantic -Werror)
-
-add_executable(sv600-status tools/sv600-status.c)
-target_link_libraries(sv600-status PRIVATE sv600_usb)
-target_compile_options(sv600-status PRIVATE -Wall -Wextra -Wpedantic -Werror)
-
-add_executable(sv600-scan-plan tools/sv600-scan-plan.c)
-target_link_libraries(sv600-scan-plan PRIVATE sv600_usb)
-target_compile_options(sv600-scan-plan PRIVATE -Wall -Wextra -Wpedantic -Werror)
-
-add_executable(sv600-acquire tools/sv600-acquire.c)
-target_link_libraries(sv600-acquire PRIVATE sv600_usb)
-target_compile_options(sv600-acquire PRIVATE -Wall -Wextra -Wpedantic -Werror)
-
-add_executable(sv600-raw-inspect tools/sv600-raw-inspect.c)
-target_compile_options(sv600-raw-inspect PRIVATE -Wall -Wextra -Wpedantic -Werror)
-
-add_executable(sv600-raw-to-ppm tools/sv600-raw-to-ppm.c)
-target_compile_options(sv600-raw-to-ppm PRIVATE -Wall -Wextra -Wpedantic -Werror)
+include(GNUInstallDirs)
+install(TARGETS ${SV600_USB_TOOLS} ${SV600_FILE_TOOLS}
+  RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
 
 if(BUILD_TESTING)
   add_executable(test_sv600_usb tests/test_sv600_usb.c)
   target_link_libraries(test_sv600_usb PRIVATE sv600_usb)
-  target_compile_options(test_sv600_usb PRIVATE -Wall -Wextra -Wpedantic -Werror)
+  target_compile_options(test_sv600_usb PRIVATE ${SV600_WARNINGS})
   add_test(NAME sv600_usb COMMAND test_sv600_usb)
 
   find_package(Python3 COMPONENTS Interpreter)

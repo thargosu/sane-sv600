@@ -124,6 +124,19 @@ test_image_ready_poll_cdb(void)
 }
 
 static void
+test_image_read_cdb(void)
+{
+  /* Byte-for-byte the READ (10) that Windows sends for each image block. */
+  static const uint8_t expected[10] = {
+    0x28, 0, 0, 0, 0, 0, 0x07, 0x65, 0x9c, 0
+  };
+  uint8_t cdb[10];
+
+  sv600_build_image_read_cdb(cdb);
+  assert(memcmp(cdb, expected, sizeof(expected)) == 0);
+}
+
+static void
 test_inquiry_decoding(void)
 {
   uint8_t reply[SV600_STANDARD_INQUIRY_REPLY_SIZE] = {0};
@@ -213,6 +226,15 @@ test_scan_plan(void)
   assert(plan.steps[9].payload[61] == 0xc0);
   assert(plan.steps[10].cdb[0] == 0x1b);
   assert(plan.steps[10].payload_size == 1);
+  /* Host timing captured from Windows (see sv600_scan_plan.c). */
+  assert(plan.steps[0].timing.settle_ms == 150);
+  assert(plan.steps[0].timing.read_status);
+  assert(plan.steps[0].timing.after_status_ms == 600);
+  assert(plan.steps[2].timing.settle_ms == 20 && plan.steps[2].timing.read_status);
+  assert(plan.steps[3].timing.settle_ms == 60 && !plan.steps[3].timing.read_status);
+  assert(plan.steps[4].timing.settle_ms == 8 && plan.steps[4].timing.read_status);
+  assert(!plan.steps[1].timing.read_status && plan.steps[1].timing.settle_ms == 0);
+  assert(!plan.steps[10].timing.read_status && plan.steps[10].timing.settle_ms == 0);
   assert(plan.steps[10].payload[0] == 0);
   assert(!sv600_build_a3_300_scan_plan(NULL));
 }
@@ -224,6 +246,7 @@ main(void)
   test_scanner_transport();
   test_command_framing();
   test_image_ready_poll_cdb();
+  test_image_read_cdb();
   test_inquiry_decoding();
   test_vpd_decoding();
   test_scan_plan();

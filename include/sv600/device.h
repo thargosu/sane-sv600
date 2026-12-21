@@ -35,23 +35,27 @@
  * to do so, delete this exception statement from your version.
  */
 
-#include "sv600/transport.h"
+#ifndef SV600_DEVICE_H
+#define SV600_DEVICE_H
 
-#include <stdio.h>
+#include <libusb-1.0/libusb.h>
 
-int
-main(void)
-{
-  uint8_t cdb[SV600_STANDARD_INQUIRY_CDB_SIZE];
-  uint8_t frame[SV600_COMMAND_FRAME_SIZE];
-  size_t index;
+/* An opened SV600 scan engine with interface 0 claimed. */
+struct sv600_device {
+  libusb_context *context;
+  libusb_device_handle *handle;
+};
 
-  sv600_build_standard_inquiry_cdb(cdb);
-  if (!sv600_build_command_frame(frame, cdb, sizeof(cdb)))
-    return 1;
+/* Opens the first attached scan engine (04c5:128e) and claims interface 0.
+ * Returns LIBUSB_SUCCESS, or a libusb error code with nothing left open:
+ * LIBUSB_ERROR_NO_DEVICE when no scan engine is attached. */
+int sv600_device_open(struct sv600_device *device);
 
-  puts("Read-only standard INQUIRY framing (not sent):");
-  for (index = 0; index < sizeof(frame); index++)
-    printf("%02x%s", frame[index], index + 1 == sizeof(frame) ? "\n" : " ");
-  return 0;
-}
+/* Releases and closes everything sv600_device_open acquired.  Safe on a
+ * zero-initialised or already closed device. */
+void sv600_device_close(struct sv600_device *device);
+
+/* A short human-readable reason for a failed sv600_device_open. */
+const char *sv600_device_open_error(int status);
+
+#endif

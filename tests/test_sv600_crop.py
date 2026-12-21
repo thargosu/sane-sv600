@@ -42,6 +42,7 @@ import sys
 import numpy as np
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT / "tools"))  # for sv600_image
 spec = importlib.util.spec_from_file_location("sv600_crop", ROOT / "tools" / "sv600-crop.py")
 crop = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(crop)

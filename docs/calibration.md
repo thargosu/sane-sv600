@@ -29,13 +29,13 @@ image without rasterising the page, then run:
 
 ```sh
 pdfimages -j windows.pdf captures/windows-reference
-tools/sv600-pair-register.py \
+tools/sv600-geometry.py fit \
   --linux captures/linux.ppm \
   --windows captures/windows-reference-000.jpg \
-  --report captures/pair-registration.json
+  --model captures/model.json
 ```
 
-This report is an initial global registration, not a correction. The Windows
+The Windows
 output has already been cropped, remapped, and JPEG-compressed, so it can
 teach this project how to approximate that output but cannot establish
 physical accuracy beyond it.
