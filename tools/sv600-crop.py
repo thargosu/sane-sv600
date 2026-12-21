@@ -262,7 +262,7 @@ def main() -> int:
             return 2
 
     threshold = args.threshold if args.threshold is not None else mat_threshold(image)
-    for region, path in zip(regions, paths):
+    for region, path in zip(regions, paths, strict=True):
         centre, width, height, angle = min_area_rectangle(region)
         centre, width, height = tighten(image, centre, width, height, angle, threshold)
         margin = 2 * args.margin_mm * PX_PER_MM

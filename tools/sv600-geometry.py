@@ -165,7 +165,7 @@ class Model:
 
     @classmethod
     def fit(cls, u: np.ndarray, v: np.ndarray, x: np.ndarray, y: np.ndarray,
-            x_degree: int = X_DEGREE, y_degree: int = Y_DEGREE) -> "Model":
+            x_degree: int = X_DEGREE, y_degree: int = Y_DEGREE) -> Model:
         un, vn = u / DEVICE_WIDTH, v / DEVICE_HEIGHT
         px = np.linalg.lstsq(cls.x_basis(un, vn, x_degree), x, rcond=None)[0]
         py = np.linalg.lstsq(cls.y_basis(un, vn, y_degree), y, rcond=None)[0]
@@ -176,7 +176,7 @@ class Model:
         return (self.x_basis(un, vn, self.x_degree) @ self.x,
                 self.y_basis(un, vn, self.y_degree) @ self.y)
 
-    def shifted(self, dx: float, dy: float) -> "Model":
+    def shifted(self, dx: float, dy: float) -> Model:
         x, y = self.x.copy(), self.y.copy()
         x[0] += dx
         y[0] += dy

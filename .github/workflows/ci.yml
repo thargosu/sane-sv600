@@ -1,0 +1,52 @@
+# Build, test and lint on every push and pull request.  Nothing here
+# touches a scanner: the scan-script test uses a fake sv600-acquire.
+name: CI
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: Build and test (${{ matrix.build_type }})
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        # Release also checks -O3 warnings (-Werror) and NDEBUG builds.
+        build_type: [Debug, Release]
+    steps:
+      - uses: actions/checkout@v5
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            cmake pkg-config libusb-1.0-0-dev \
+            python3-numpy python3-scipy python3-pil
+      - name: Configure
+        run: cmake -S . -B build -DCMAKE_BUILD_TYPE=${{ matrix.build_type }}
+      - name: Build
+        run: cmake --build build --parallel
+      - name: Test
+        run: ctest --test-dir build --output-on-failure
+
+  lint:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v5
+      - name: Install linters
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends shellcheck cppcheck
+      - name: shellcheck
+        run: shellcheck scripts/*.sh
+      - name: ruff
+        run: pipx run ruff==0.17.8 check tools tests
+      - name: cppcheck
+        run: |
+          cppcheck --error-exitcode=1 --inline-suppr --quiet \
+            --enable=warning,performance,portability \
+            --std=c11 -I include src tools tests

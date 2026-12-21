@@ -314,7 +314,8 @@ def main() -> int:
             "interpretation": "higher is less ambiguous; inspect held-out local matches before applying a warp",
         },
         "local_residuals": {
-            "coordinate_system": "Windows-output pixels; residual is the additional target-relative shift after global registration",
+            "coordinate_system": "Windows-output pixels; residual is the additional "
+                                 "target-relative shift after global registration",
             "summary": summary,
             "matches": matches,
         },

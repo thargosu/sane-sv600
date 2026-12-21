@@ -47,7 +47,6 @@ import shutil
 import subprocess
 import sys
 
-
 COMMAND_FRAME_CODE = 0x43
 STATUS_FRAME_CODE = 0x53
 COMMAND_CDB_OFFSET = 19
@@ -274,11 +273,10 @@ def render(capture, rows):
                     completed_reads.append(
                         (active_read[0], active_read[1], active_read[2], active_read[3], payload[9])
                     )
-                    if session is not None:
-                        if active_read[1] == 0x00:
-                            session["image_reads"] += 1
-                            session["image_bytes"] += active_read[2]
-                            session["statuses"][payload[9]] += 1
+                    if session is not None and active_read[1] == 0x00:
+                        session["image_reads"] += 1
+                        session["image_bytes"] += active_read[2]
+                        session["statuses"][payload[9]] += 1
                     active_read = None
             elif active_read is not None:
                 if (

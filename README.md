@@ -58,6 +58,10 @@ cmake --build build
 ctest --test-dir build --output-on-failure
 ```
 
+The same checks run on GitHub Actions (`.github/workflows/ci.yml`) for every
+push, with `shellcheck scripts/*.sh`, `ruff check tools tests` and `cppcheck`.
+No test touches a scanner.
+
 ## Usage
 
 ### 1. Give your user access to the scan engine
