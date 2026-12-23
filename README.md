@@ -20,7 +20,7 @@ gscan2pdf and other SANE front ends.
 | START button detection | ✅ via the `GET_HW_STATUS` poll |
 | Full scan: A3 / Auto, 300 dpi, colour | ✅ fixed observed sequence, 5572 × 4429 px |
 | Raw stream → PPM | ✅ in device component order, uncorrected |
-| Geometric correction | ✅ shape within about 0.2 px of ScanSnap; absolute scale about 1 % large until ruler anchoring ships |
+| Geometric correction | ✅ shape within about 0.2 px of ScanSnap; reference model ruler-anchored to about 0.02 % of true size (one unit so far) |
 | Colour-channel registration | ✅ corrected by `apply` (built-in, 0.1/0.3 px RMS); remeasure with `sv600-geometry.py channels` |
 | Colour (tone curve, white balance) | ✅ global sRGB conversion fitted to ScanSnap (about 11 of 255 RMS); `--no-colour` for raw values |
 | Sharpening | ✅ luminance band boost shaped like ScanSnap's, half strength by default (`-s 0..1`) |
@@ -78,7 +78,7 @@ rule covering every Fujitsu device.
 ### 2. Check the scanner without changing anything
 
 ```sh
-./scripts/probe-sv600.sh          # sysfs/udev report only, no USB I/O
+./scripts/probe-sv600.sh          # sysfs, udev and lsusb report; sends no commands
 ./build/sv600-inspect             # libusb descriptors only, never opens the device
 ./build/sv600-inquiry --execute   # one read-only SCSI INQUIRY
 ./build/sv600-vpd --execute       # read the vendor capability page 0xf0
@@ -173,7 +173,7 @@ isn't a tool yet.
 
 | Tool | Touches the scanner? | Purpose |
 | --- | --- | --- |
-| `scripts/probe-sv600.sh` | no (sysfs only) | Identification report for bug reports |
+| `scripts/probe-sv600.sh` | no (sysfs, udev, lsusb) | Identification report for device reports, serials redacted |
 | `scripts/sv600-scan.sh` | yes (one scan) | One-shot scan to a corrected, cropped PNG/JPEG/TIFF |
 | `tools/sv600-crop.py` | no | Find, deskew, crop and orient documents in a corrected image |
 | `sv600-inspect` | no | libusb descriptor dump |
@@ -184,7 +184,7 @@ isn't a tool yet.
 | `sv600-acquire --execute [--wait-start] --output PATH` | **scans** | One full scan to a raw file |
 | `sv600-raw-inspect` | no | Raw stream framing report, no pixels printed |
 | `sv600-raw-to-ppm` | no | Raw stream → uncorrected PPM |
-| `tools/sv600-geometry.py fit/apply` | no | Fit and apply geometric correction |
+| `tools/sv600-geometry.py fit/channels/apply` | no | Fit and apply geometric and colour-registration correction |
 | `tools/sv600-trace-timeline.py` | no | Decode a USBPcap capture into a command timeline, no pixel data |
 | `tools/sv600-trace-image-stats.py` | no | Aggregate image-transfer statistics from a capture |
 
@@ -211,10 +211,38 @@ isn't a tool yet.
 
 ## Contributing
 
-Reports from other SV600 units are especially welcome. They show whether the
-protocol and the optical model hold across devices. Please attach the output of
-`scripts/probe-sv600.sh` after removing the serial number. Don't attach raw
-scans or USB captures.
+### Report your scanner
+
+Reports from other SV600 units are especially welcome. Everything so far was
+measured on a single scanner, and your report shows whether the protocol and
+the optical model hold on others. You don't need to build anything. With the
+scanner plugged in and switched on:
+
+```sh
+git clone https://github.com/thargosu/sane-sv600.git
+cd sane-sv600
+./scripts/probe-sv600.sh
+```
+
+The script only reads what Linux already knows about the USB devices. It
+doesn't scan or send commands to the scanner. It replaces USB serial numbers
+with `<redacted>` and prints the path of the report, `report.txt`.
+
+Then open a
+[device report](https://github.com/thargosu/sane-sv600/issues/new?template=device-report.yml)
+(this needs a free GitHub account) and paste in the contents of `report.txt`.
+The form also asks for your distribution and whether scanning worked. If you
+have built the tools and set up device access, it asks for the output of
+`sv600-inquiry --execute` and `sv600-vpd --execute` too. Both only read the
+model, firmware version and capabilities.
+
+Please don't attach raw scans, PDFs or USB captures. They can contain your
+documents and the scanner's serial number.
+
+### Code
+
+Bug reports and pull requests are welcome too. CI runs the checks described in
+[Build](#build); please run `ctest` before sending a change.
 
 ## License
 

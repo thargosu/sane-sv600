@@ -36,23 +36,55 @@
 # Collect non-invasive identification evidence for a ScanSnap SV600.
 # This script performs only descriptor/sysfs/udev reads. It does not send scan
 # commands, claim an interface, detach a kernel driver, or write to USB.
+# USB serial numbers are replaced with <redacted> before anything is written.
 
 set -euo pipefail
 
 readonly vendor_id='04c5'
 readonly scanner_product='128e'
 readonly camera_product='13ba'
+readonly redacted='<redacted>'
+readonly report_url='https://github.com/thargosu/sane-sv600/issues/new?template=device-report.yml'
+# SV600_PROBE_SYSFS points the script at a fake sysfs tree (tests only).
+readonly usb_devices=${SV600_PROBE_SYSFS:-/sys/bus/usb/devices}
 
 output_dir=''
+# Serial numbers to remove from the outputs (see redact).
+secrets=()
 
 usage() {
   cat <<'EOF'
 Usage: scripts/probe-sv600.sh [--output DIRECTORY]
 
 Collects read-only USB, sysfs, udev, and kernel-binding information for Fujitsu
-ScanSnap SV600 functions (04c5:128e and 04c5:13ba). The report can contain a
-USB serial number; redact it before sharing publicly.
+ScanSnap SV600 functions (04c5:128e and 04c5:13ba). USB serial numbers are
+replaced with <redacted>, so the report can be shared as it is.
 EOF
+}
+
+remember_secret() {
+  local value=$1
+  # One to three characters cannot identify a unit, and replacing them
+  # everywhere would garble the report.
+  if ((${#value} >= 4)); then
+    secrets+=("$value")
+  fi
+}
+
+# Copy stdin to stdout with every secret replaced.  A quoted pattern in
+# ${line//"$secret"/...} matches literally.
+redact() {
+  local line secret
+  while IFS= read -r line || [[ -n $line ]]; do
+    for secret in "${secrets[@]}"; do
+      line=${line//"$secret"/"$redacted"}
+    done
+    printf '%s\n' "$line"
+  done
+}
+
+udev_properties() {
+  udevadm info --query=property --path="$1" 2>&1 || true
 }
 
 read_attribute() {
@@ -102,43 +134,63 @@ mkdir -p "$output_dir"
 report="$output_dir/report.txt"
 devices="$output_dir/devices.tsv"
 
+sv600_functions=()
+shopt -s nullglob
+for sysfs_device in "$usb_devices"/*; do
+  [[ -f $sysfs_device/idVendor && -f $sysfs_device/idProduct ]] || continue
+  [[ $(<"$sysfs_device/idVendor") == "$vendor_id" ]] || continue
+  product=$(read_attribute "$sysfs_device/idProduct")
+  [[ $product == "$scanner_product" || $product == "$camera_product" ]] || continue
+  sv600_functions+=("$sysfs_device")
+done
+
+# Collect the serial numbers first, so that they never reach the disk.
+for sysfs_device in "${sv600_functions[@]}"; do
+  remember_secret "$(read_attribute "$sysfs_device/serial")"
+  if command -v udevadm >/dev/null 2>&1; then
+    # udev's escaped form, which ID_SERIAL and ID_USB_SERIAL also contain.
+    while IFS= read -r line; do
+      case $line in
+        ID_SERIAL_SHORT=*|ID_USB_SERIAL_SHORT=*) remember_secret "${line#*=}" ;;
+      esac
+    done < <(udev_properties "$sysfs_device")
+  fi
+done
+
+{
+  printf 'sysfs_path\tbus\tdevice\tvendor\tproduct\tproduct_name\tserial\n'
+  for sysfs_device in "${sv600_functions[@]}"; do
+    printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\n' \
+      "$sysfs_device" \
+      "$(read_attribute "$sysfs_device/busnum")" \
+      "$(read_attribute "$sysfs_device/devnum")" \
+      "$vendor_id" \
+      "$(read_attribute "$sysfs_device/idProduct")" \
+      "$(read_attribute "$sysfs_device/product")" \
+      "$(read_attribute "$sysfs_device/serial")"
+  done
+} | redact >"$devices"
+
 {
   echo 'ScanSnap SV600 read-only probe'
   echo "UTC: $(date -u +%FT%TZ)"
   echo "Kernel: $(uname -srmo)"
   echo
   echo 'Safety: this report is collected without opening USB data endpoints or sending device commands.'
-  echo 'Privacy: USB serial numbers may appear below; redact before publishing.'
+  echo "Privacy: USB serial numbers are replaced with $redacted."
   echo
-} >"$report"
-printf 'sysfs_path\tbus\tdevice\tvendor\tproduct\tproduct_name\tserial\n' >"$devices"
 
-found=0
-shopt -s nullglob
-for sysfs_device in /sys/bus/usb/devices/*; do
-  [[ -f $sysfs_device/idVendor && -f $sysfs_device/idProduct ]] || continue
-  [[ $(<"$sysfs_device/idVendor") == "$vendor_id" ]] || continue
-
-  product=$(read_attribute "$sysfs_device/idProduct")
-  [[ $product == "$scanner_product" || $product == "$camera_product" ]] || continue
-  found=1
-
-  name=$(basename "$sysfs_device")
-  bus=$(read_attribute "$sysfs_device/busnum")
-  device=$(read_attribute "$sysfs_device/devnum")
-  product_name=$(read_attribute "$sysfs_device/product")
-  serial=$(read_attribute "$sysfs_device/serial")
-  printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\n' \
-    "$sysfs_device" "$bus" "$device" "$vendor_id" "$product" \
-    "$product_name" "$serial" >>"$devices"
-
-  {
+  for sysfs_device in "${sv600_functions[@]}"; do
+    name=$(basename "$sysfs_device")
+    product=$(read_attribute "$sysfs_device/idProduct")
+    bus=$(read_attribute "$sysfs_device/busnum")
+    device=$(read_attribute "$sysfs_device/devnum")
     echo "## $name ($vendor_id:$product)"
     echo "sysfs: $sysfs_device"
     echo "bus/device: $bus/$device"
     echo "role: $([[ $product == "$scanner_product" ]] && echo 'scan engine' || echo 'UVC camera')"
     echo
-      echo '### USB sysfs attributes'
+    echo '### USB sysfs attributes'
     for attribute in manufacturer product serial bcdDevice speed version maxchild; do
       if [[ -r $sysfs_device/$attribute ]]; then
         printf '%s: %s\n' "$attribute" "$(read_attribute "$sysfs_device/$attribute")"
@@ -158,7 +210,7 @@ for sysfs_device in /sys/bus/usb/devices/*; do
     echo
     if command -v udevadm >/dev/null 2>&1; then
       echo '### udev properties'
-      udevadm info --query=property --path="$sysfs_device" 2>&1 || true
+      udev_properties "$sysfs_device"
       echo
     fi
     if command -v lsusb >/dev/null 2>&1; then
@@ -169,17 +221,27 @@ for sysfs_device in /sys/bus/usb/devices/*; do
       echo 'lsusb not installed; install usbutils for a descriptor dump.'
       echo
     fi
-  } >>"$report"
-done
+  done
 
-if (( ! found )); then
-  {
+  if ((${#sv600_functions[@]} == 0)); then
     echo 'No SV600 USB function found.'
     echo 'Expected IDs: 04c5:128e (scan engine), 04c5:13ba (UVC camera).'
     echo 'Check the USB cable/power and rerun after the device enumerates.'
-  } >>"$report"
-fi
+  fi
+} | redact >"$report"
+
+# Belt and braces: the filter is literal, so this should never trigger.
+for secret in "${secrets[@]}"; do
+  if grep -qF -- "$secret" "$report" "$devices"; then
+    echo "a serial number is still in $output_dir; do not share it" >&2
+    exit 1
+  fi
+done
 
 sha256sum "$report" "$devices" >"$output_dir/SHA256SUMS"
-printf 'Wrote %s\n' "$output_dir"
-printf 'Review %s before sharing; it may contain the USB serial number.\n' "$report"
+printf 'Wrote %s (USB serial numbers replaced with %s).\n' "$output_dir" "$redacted"
+if ((${#sv600_functions[@]})); then
+  printf 'To share it, open a device report and paste in %s:\n  %s\n' "$report" "$report_url"
+else
+  printf 'No SV600 found; see %s.\n' "$report"
+fi

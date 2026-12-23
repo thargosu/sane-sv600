@@ -1,0 +1,69 @@
+name: Device report
+description: Share what your SV600 reports, so we can check that the protocol and the optics hold on other units.
+title: "Device report: "
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for helping! Every report from another SV600 tells us whether what was
+        measured on one scanner holds on yours. You don't need to build anything.
+
+        With the scanner plugged in and switched on, run:
+
+        ```sh
+        git clone https://github.com/thargosu/sane-sv600.git
+        cd sane-sv600
+        ./scripts/probe-sv600.sh
+        ```
+
+        The script only reads what Linux already knows about the USB devices. It does
+        not scan or send commands to the scanner, and it replaces USB serial numbers
+        with `<redacted>`. It prints the path of `report.txt`, which you paste below.
+
+  - type: textarea
+    id: probe
+    attributes:
+      label: Probe report
+      description: The whole contents of the `report.txt` file the script printed (in `captures/probe-…/`).
+      render: text
+    validations:
+      required: true
+
+  - type: input
+    id: system
+    attributes:
+      label: Linux distribution and version
+      placeholder: e.g. Debian 13, Ubuntu 24.04, Fedora 41
+    validations:
+      required: true
+
+  - type: dropdown
+    id: scan
+    attributes:
+      label: Have you tried scanning?
+      options:
+        - Not yet, just the probe
+        - Yes, and the result looked right
+        - Yes, but the image looked wrong (please describe below)
+        - Yes, but the scan failed (please paste the error below)
+    validations:
+      required: true
+
+  - type: textarea
+    id: device-info
+    attributes:
+      label: Scanner identification (optional)
+      description: |
+        If you have built the tools and set up device access (see `docs/device-access.md`),
+        paste the output of `./build/sv600-inquiry --execute` and `./build/sv600-vpd --execute`.
+        Both only read the scanner's model, firmware version and capabilities; they don't scan.
+      render: text
+
+  - type: textarea
+    id: notes
+    attributes:
+      label: Anything else
+      description: |
+        Errors, what looked wrong, or anything unusual about your setup.
+        Please don't attach raw scans, PDFs or USB captures: they can contain your
+        documents and the scanner's serial number.
